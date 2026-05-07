@@ -1,0 +1,19 @@
+{
+  "appId": "com.vela.health",
+  "appName": "Vela Health",
+  "webDir": "out",
+  "bundledWebRuntime": false,
+  "packageClassList": [
+    "HealthSyncPlugin",
+    "ReminderPlugin",
+    "BillingPlugin",
+    "AppleAuthPlugin",
+    "SecureStorePlugin",
+    "WatchSyncPlugin"
+  ],
+  "plugins": {
+    "AdMob": {
+      "appId": "ca-app-pub-9735756055112385~4849604248"
+    }
+  }
+}

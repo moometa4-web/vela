@@ -1,0 +1,316 @@
+.widget {
+  position: absolute;
+  z-index: 930;
+  width: 62px;
+  min-height: 62px;
+  touch-action: none;
+}
+
+.toggle {
+  width: 62px;
+  height: 62px;
+  border-radius: 50%;
+  border: 1px solid rgba(255,255,255,0.16);
+  background:
+    radial-gradient(circle at 35% 30%, rgba(255,255,255,0.08), transparent 35%),
+    #050507;
+  color: #FFF;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow:
+    0 14px 34px rgba(0,0,0,0.55),
+    inset 0 0 0 2px rgba(255,255,255,0.04);
+  font: inherit;
+  cursor: grab;
+}
+
+.toggle:active {
+  cursor: grabbing;
+}
+
+.toggle span {
+  font-size: 0.82rem;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+}
+
+.widget.open .toggle {
+  border-color: rgba(0,194,255,0.35);
+  box-shadow:
+    0 14px 34px rgba(0,0,0,0.55),
+    0 0 24px rgba(0,194,255,0.2);
+}
+
+.card {
+  position: absolute;
+  left: 0;
+  bottom: 74px;
+  width: 354px;
+  max-width: calc(100vw - 34px);
+  max-height: min(72vh, 620px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background:
+    radial-gradient(circle at top right, rgba(0,194,255,0.16), transparent 42%),
+    rgba(28,28,31,0.96);
+  border: 1px solid rgba(255,255,255,0.09);
+  border-radius: 24px;
+  padding: 14px;
+  box-shadow: 0 24px 60px rgba(0,0,0,0.55);
+  backdrop-filter: blur(12px);
+  scrollbar-width: thin;
+  scrollbar-color: rgba(0,194,255,0.36) rgba(255,255,255,0.05);
+}
+
+.widget.alignRight .card {
+  left: auto;
+  right: 0;
+}
+
+.dragHandle {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 12px;
+  cursor: grab;
+}
+
+.dragHandle:active {
+  cursor: grabbing;
+}
+
+.dragHandle div {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.dragHandle strong {
+  color: #FFF;
+  font-size: 0.9rem;
+}
+
+.dragHandle div span {
+  color: var(--text-g);
+  font-size: 0.68rem;
+  line-height: 1.35;
+}
+
+.levelBadge {
+  color: var(--orn);
+  background: rgba(255,107,0,0.12);
+  border: 1px solid rgba(255,107,0,0.24);
+  padding: 6px 9px;
+  font-size: 0.76rem;
+  font-weight: 900;
+  white-space: nowrap;
+  min-width: 44px;
+  border-radius: 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  line-height: 1;
+}
+
+.levelBadge small {
+  font-size: 0.58rem;
+  letter-spacing: 0.08em;
+}
+
+.levelBadge strong {
+  color: var(--orn);
+  font-size: 0.86rem;
+  max-width: 54px;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+
+.stats {
+  margin-bottom: 10px;
+}
+
+.summaryGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.stat {
+  background: rgba(0,0,0,0.18);
+  border: 1px solid rgba(255,255,255,0.06);
+  border-radius: 14px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.stat span {
+  color: var(--text-g);
+  font-size: 0.7rem;
+  line-height: 1.35;
+}
+
+.stat strong {
+  color: #FFF;
+  font-size: 0.92rem;
+  line-height: 1.25;
+}
+
+.levelValue {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  line-height: 1.05;
+}
+
+.levelValue span {
+  color: var(--text-g);
+  font-size: 0.62rem;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+}
+
+.levelValue b {
+  color: #FFF;
+  font-size: 1rem;
+  overflow-wrap: anywhere;
+}
+
+.dateStepper,
+.actions {
+  display: grid;
+  gap: 8px;
+}
+
+.dateStepper {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-bottom: 10px;
+}
+
+.actions {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: 0;
+}
+
+.dateStepper button,
+.actions button {
+  border: 1px solid rgba(255,255,255,0.1);
+  background: rgba(255,255,255,0.06);
+  color: #FFF;
+  border-radius: 12px;
+  padding: 10px 8px;
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 800;
+  cursor: pointer;
+  transition: 0.2s;
+}
+
+.dateStepper button {
+  background: rgba(0,194,255,0.08);
+  border-color: rgba(0,194,255,0.18);
+}
+
+.actions button:nth-child(3),
+.actions button:nth-child(4),
+.actions button:nth-child(5) {
+  border-color: rgba(255,107,0,0.24);
+  background: rgba(255,107,0,0.1);
+}
+
+.actions .boost {
+  border-color: rgba(0,194,255,0.34);
+  background: linear-gradient(135deg, rgba(0,194,255,0.2), rgba(175,82,222,0.16));
+  color: #E8F7FF;
+}
+
+.dateStepper button:hover,
+.actions button:hover {
+  transform: translateY(-1px);
+  border-color: rgba(255,255,255,0.22);
+}
+
+.actions button:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.actions .danger {
+  border-color: rgba(255,107,0,0.4);
+  background: transparent;
+  color: var(--orn);
+}
+
+.notificationLab {
+  margin-top: 12px;
+  border-top: 1px solid rgba(255,255,255,0.06);
+  padding-top: 12px;
+}
+
+.sectionHead {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 10px;
+}
+
+.sectionHead strong {
+  color: #FFF;
+  font-size: 0.86rem;
+}
+
+.sectionHead span {
+  color: var(--text-g);
+  font-size: 0.66rem;
+  line-height: 1.4;
+}
+
+.devPreviewCard {
+  background: rgba(255,255,255,0.035);
+  border: 1px solid rgba(255,255,255,0.06);
+  border-radius: 16px;
+  padding: 12px;
+  margin-top: 10px;
+}
+
+.watchList {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+  align-items: start;
+}
+
+.foot,
+.feedback {
+  margin-top: 10px;
+  min-height: 14px;
+}
+
+.foot {
+  color: var(--text-g);
+  font-size: 0.64rem;
+  line-height: 1.45;
+  border-top: 1px solid rgba(255,255,255,0.06);
+  padding-top: 10px;
+}
+
+.feedback {
+  color: var(--text-g);
+  font-size: 0.68rem;
+  line-height: 1.35;
+}
+
+@media (max-width: 380px) {
+  .summaryGrid,
+  .dateStepper,
+  .actions {
+    grid-template-columns: 1fr;
+  }
+}

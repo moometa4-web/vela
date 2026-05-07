@@ -1,0 +1,13 @@
+.env
+.env.*
+!.env.example
+.next
+out
+node_modules
+ios
+release
+watch-preview
+PRIVATE_CODES_DO_NOT_SHARE.md
+*.log
+*.zip
+.DS_Store

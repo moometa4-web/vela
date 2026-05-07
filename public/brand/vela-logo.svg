@@ -1,0 +1,33 @@
+<svg width="1024" height="1024" viewBox="0 0 1024 1024" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <rect width="1024" height="1024" fill="url(#orangeField)"/>
+  <rect width="1024" height="1024" fill="url(#centerAura)" opacity="0.92"/>
+  <circle cx="274" cy="212" r="250" fill="#FFD05A" opacity="0.2"/>
+  <circle cx="796" cy="810" r="330" fill="#FF3F00" opacity="0.26"/>
+  <g filter="url(#softFaceGlow)">
+    <circle cx="364" cy="385" r="72" fill="#FFFFFF"/>
+    <circle cx="660" cy="385" r="72" fill="#FFFFFF"/>
+    <path d="M400 555C430 615 470 645 512 645C554 645 594 615 624 555" stroke="#FFFFFF" stroke-width="52" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <defs>
+    <linearGradient id="orangeField" x1="160" y1="96" x2="860" y2="928" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFB541"/>
+      <stop offset="0.48" stop-color="#FF7C12"/>
+      <stop offset="1" stop-color="#FF4E08"/>
+    </linearGradient>
+    <radialGradient id="centerAura" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(512 512) rotate(90) scale(610)">
+      <stop offset="0" stop-color="#FFCC63" stop-opacity="0.34"/>
+      <stop offset="0.52" stop-color="#FF7A12" stop-opacity="0.12"/>
+      <stop offset="1" stop-color="#FF4B00" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="softFaceGlow" x="215" y="252" width="594" height="540" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feFlood flood-opacity="0" result="BackgroundImageFix"/>
+      <feColorMatrix in="SourceAlpha" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0" result="hardAlpha"/>
+      <feOffset dy="14"/>
+      <feGaussianBlur stdDeviation="18"/>
+      <feComposite in2="hardAlpha" operator="out"/>
+      <feColorMatrix type="matrix" values="0 0 0 0 0.88 0 0 0 0 0.22 0 0 0 0 0 0 0 0 0.24 0"/>
+      <feBlend mode="normal" in2="BackgroundImageFix" result="effect1_dropShadow"/>
+      <feBlend mode="normal" in="SourceGraphic" in2="effect1_dropShadow" result="shape"/>
+    </filter>
+  </defs>
+</svg>

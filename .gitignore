@@ -1,0 +1,25 @@
+.DS_Store
+
+# Secrets and local-only environment
+.env
+.env.local
+.env.*.local
+.env.production
+.env.production.local
+PRIVATE_CODES_DO_NOT_SHARE.md
+
+# Dependencies and build output
+node_modules/
+.next/
+out/
+release/
+*.tsbuildinfo
+
+# Deployment/local metadata
+.vercel/
+
+# Capacitor generated web bundle
+ios/App/App/public/
+
+# Local preview builds
+watch-preview/build/
