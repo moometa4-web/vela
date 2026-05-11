@@ -899,3 +899,26 @@ export async function fetchVelaCloudFriends(session: VelaCloudSession): Promise<
   }
   return rows.map((row) => mapPublicCardToFriend(mapPublicCardRow(row)));
 }
+
+export async function fetchVelaGlobalLeaderboard(
+  session: VelaCloudSession,
+  limit = 50,
+): Promise<PublicFriendCard[]> {
+  const safeLimit = Math.min(50, Math.max(5, Math.round(limit) || 50));
+  let rows: CloudPublicCardRow[];
+
+  try {
+    rows = await restFetch<CloudPublicCardRow[]>(
+      session,
+      `/vela_public_cards?select=owner_id,player_code,display_name,level,exp,mood,profile_photo,updated_at&order=exp.desc,level.desc&limit=${safeLimit}`,
+    );
+  } catch (error) {
+    if (!isMissingProfilePhotoColumnError(error)) throw error;
+    rows = await restFetch<CloudPublicCardRow[]>(
+      session,
+      `/vela_public_cards?select=owner_id,player_code,display_name,level,exp,mood,updated_at&order=exp.desc,level.desc&limit=${safeLimit}`,
+    );
+  }
+
+  return rows.map(mapPublicCardRow);
+}

@@ -14,6 +14,7 @@ export const revalidate = 0;
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 type PillTone = "orange" | "green" | "muted" | "red" | "blue";
+type AdminSection = "overview" | "support" | "users" | "premium" | "activity";
 
 const STATUS_OPTIONS: Array<{ value: NonNullable<AdminDashboardFilters["status"]>; label: string }> = [
   { value: "all", label: "ทุกสถานะ" },
@@ -29,6 +30,13 @@ const SYNC_OPTIONS: Array<{ value: NonNullable<AdminDashboardFilters["sync"]>; l
   { value: "recent", label: "ซิงก์ใน 7 วัน" },
   { value: "stale", label: "ไม่ได้ซิงก์เกิน 7 วัน" },
   { value: "never", label: "ไม่เคยซิงก์" },
+];
+const ADMIN_SECTIONS: Array<{ value: AdminSection; label: string; helper: string }> = [
+  { value: "overview", label: "ภาพรวม", helper: "ตัวเลขหลักและความเสี่ยง" },
+  { value: "support", label: "Inbox", helper: "แชทและคำตอบผู้ใช้" },
+  { value: "users", label: "ผู้ใช้", helper: "ค้นหา จัดการบัญชี" },
+  { value: "premium", label: "Premium", helper: "สมาชิกและสิทธิ์" },
+  { value: "activity", label: "Activity", helper: "เหตุการณ์ล่าสุด" },
 ];
 
 function textParam(value: string | string[] | undefined): string {
@@ -352,10 +360,12 @@ function FilterBar({
   query,
   status,
   sync,
+  section,
 }: {
   query: string;
   status: NonNullable<AdminDashboardFilters["status"]>;
   sync: NonNullable<AdminDashboardFilters["sync"]>;
+  section: AdminSection;
 }) {
   return (
     <form method="get" action="/admin" style={{
@@ -369,6 +379,7 @@ function FilterBar({
       padding: 12,
       overflowX: "auto",
     }}>
+      <input type="hidden" name="section" value={section} />
       <label style={{ display: "grid", gap: 6, minWidth: 220 }}>
         <span style={{ color: "#77777f", fontSize: "0.68rem", fontWeight: 850, letterSpacing: "0.07em", textTransform: "uppercase" }}>
           Search
@@ -405,7 +416,7 @@ function FilterBar({
       }}>
         กรองข้อมูล
       </button>
-      <a href="/admin" style={{
+      <a href={adminSectionHref(section, "", "all", "all")} style={{
         alignSelf: "end",
         border: "1px solid rgba(255,255,255,0.1)",
         background: "rgba(255,255,255,0.04)",
@@ -419,6 +430,65 @@ function FilterBar({
         ล้าง
       </a>
     </form>
+  );
+}
+
+function adminSectionHref(section: AdminSection, query: string, status: string, sync: string): string {
+  const params = new URLSearchParams();
+  params.set("section", section);
+  if (query) params.set("q", query);
+  if (status && status !== "all") params.set("status", status);
+  if (sync && sync !== "all") params.set("sync", sync);
+  const qs = params.toString();
+  return qs ? `/admin?${qs}` : "/admin";
+}
+
+function SectionNav({
+  active,
+  query,
+  status,
+  sync,
+  supportOpen,
+}: {
+  active: AdminSection;
+  query: string;
+  status: NonNullable<AdminDashboardFilters["status"]>;
+  sync: NonNullable<AdminDashboardFilters["sync"]>;
+  supportOpen: number;
+}) {
+  return (
+    <nav style={{
+      display: "grid",
+      gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
+      gap: 10,
+      marginBottom: 18,
+    }}>
+      {ADMIN_SECTIONS.map((item) => {
+        const selected = item.value === active;
+        return (
+          <a
+            key={item.value}
+            href={adminSectionHref(item.value, query, status, sync)}
+            style={{
+              textDecoration: "none",
+              border: selected ? "1px solid rgba(255,107,0,0.42)" : "1px solid rgba(255,255,255,0.07)",
+              background: selected ? "rgba(255,107,0,0.14)" : "rgba(255,255,255,0.035)",
+              borderRadius: 16,
+              padding: "13px 14px",
+              color: selected ? "#fff" : "#d4d4d8",
+              display: "grid",
+              gap: 4,
+            }}
+          >
+            <span style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, fontWeight: 950, fontSize: "0.9rem" }}>
+              {item.label}
+              {item.value === "support" && supportOpen > 0 ? <Pill value={String(supportOpen)} tone="orange" /> : null}
+            </span>
+            <small style={{ color: "#8c8c92", fontSize: "0.72rem", lineHeight: 1.35 }}>{item.helper}</small>
+          </a>
+        );
+      })}
+    </nav>
   );
 }
 
@@ -510,7 +580,11 @@ function ActivityFeed({ items }: { items: AdminActivityItem[] }) {
 }
 
 function SupportInbox({ messages }: { messages: AdminSupportMessage[] }) {
-  const latest = messages.slice(0, 8);
+  const latest = messages;
+  const categoryCounts = messages.reduce<Record<string, number>>((acc, message) => {
+    acc[message.category] = (acc[message.category] ?? 0) + 1;
+    return acc;
+  }, {});
 
   return (
     <section style={{
@@ -528,6 +602,11 @@ function SupportInbox({ messages }: { messages: AdminSupportMessage[] }) {
           <h3 style={{ margin: "4px 0 0", fontSize: "1.16rem" }}>ข้อความจากผู้ใช้</h3>
         </div>
         <Pill value={`${messages.filter((message) => message.status === "open").length} เปิดอยู่`} tone={messages.length ? "orange" : "muted"} />
+      </div>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 14 }}>
+        {Object.entries(categoryCounts).map(([category, count]) => (
+          <Pill key={category} value={`${category} ${count}`} tone={category === "billing" ? "green" : category === "login" ? "blue" : "muted"} />
+        ))}
       </div>
 
       {latest.length === 0 ? (
@@ -891,6 +970,11 @@ export default async function AdminPage({ searchParams }: { searchParams?: Searc
     SYNC_OPTIONS.map((option) => option.value),
     "all",
   );
+  const section = enumParam(
+    params.section,
+    ADMIN_SECTIONS.map((option) => option.value),
+    "overview",
+  );
   const notice = textParam(params.notice);
   const actionError = textParam(params.actionError);
 
@@ -929,6 +1013,13 @@ export default async function AdminPage({ searchParams }: { searchParams?: Searc
   }
 
   const data = await fetchAdminDashboardData(query, { status, sync });
+  const visibleUsers = section === "premium"
+    ? data.users.filter((user) =>
+        user.subscriptionEntitlement === "premium" ||
+        user.subscriptionStatus === "active" ||
+        user.subscriptionStatus === "trial",
+      )
+    : data.users;
 
   return (
     <div>
@@ -961,38 +1052,49 @@ export default async function AdminPage({ searchParams }: { searchParams?: Searc
       </div>
 
       <ActionBanner notice={notice} error={actionError} />
-      <div style={{
-        display: "grid",
-        gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))",
-        gap: 14,
-        marginBottom: 18,
-      }}>
-        <Card label="Users" value={data.totals.users} helper="ผู้ใช้ทั้งหมดในระบบ" />
-        <Card label="Visible" value={data.totals.visibleUsers} helper="จำนวนที่ตรงกับตัวกรอง" tone="blue" />
-        <Card label="Premium" value={data.totals.premium} helper="บัญชีที่มีสิทธิ์พรีเมียม" tone="green" />
-        <Card label="Trial" value={data.totals.trial} helper="กำลังใช้ฟรีช่วงทดลอง" />
-        <Card label="Free" value={data.totals.free} helper="ผู้ใช้ฟรี/ยังไม่ซื้อ" tone="muted" />
-        <Card label="Needs Review" value={data.totals.attention} helper="บัญชีที่ควรตรวจเร็ว" tone="red" />
-        <Card label="Support" value={data.totals.supportOpen} helper="ข้อความผู้ใช้ที่ยังเปิดอยู่" tone="orange" />
-        <Card label="Stale Sync" value={data.totals.staleSync} helper="ไม่ซิงก์นานหรือไม่เคยซิงก์" tone="orange" />
-        <Card label="Entries" value={data.totals.entries} helper="จำนวนบันทึกสุขภาพออนไลน์" tone="blue" />
-      </div>
+      <SectionNav active={section} query={query} status={status} sync={sync} supportOpen={data.totals.supportOpen} />
 
-      <SecurityPanel />
-      <FilterBar query={query} status={status} sync={sync} />
-      <SupportInbox messages={data.supportMessages} />
-      <ActivityFeed items={data.activity} />
-
-      <div style={{ display: "grid", gap: 14 }}>
-        {data.users.map((user) => (
-          <UserCard key={user.id} user={user} query={query} status={status} sync={sync} />
-        ))}
-        {data.users.length === 0 ? (
-          <div style={{ padding: 30, textAlign: "center", color: "#77777f", background: "#1a1a1c", borderRadius: 18 }}>
-            ไม่พบผู้ใช้ตามตัวกรองนี้
+      {section === "overview" ? (
+        <>
+          <div style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))",
+            gap: 14,
+            marginBottom: 18,
+          }}>
+            <Card label="Users" value={data.totals.users} helper="ผู้ใช้ทั้งหมดในระบบ" />
+            <Card label="Visible" value={data.totals.visibleUsers} helper="จำนวนที่ตรงกับตัวกรอง" tone="blue" />
+            <Card label="Premium" value={data.totals.premium} helper="บัญชีที่มีสิทธิ์พรีเมียม" tone="green" />
+            <Card label="Trial" value={data.totals.trial} helper="กำลังใช้ฟรีช่วงทดลอง" />
+            <Card label="Free" value={data.totals.free} helper="ผู้ใช้ฟรี/ยังไม่ซื้อ" tone="muted" />
+            <Card label="Needs Review" value={data.totals.attention} helper="บัญชีที่ควรตรวจเร็ว" tone="red" />
+            <Card label="Support" value={data.totals.supportOpen} helper="ข้อความผู้ใช้ที่ยังเปิดอยู่" tone="orange" />
+            <Card label="Stale Sync" value={data.totals.staleSync} helper="ไม่ซิงก์นานหรือไม่เคยซิงก์" tone="orange" />
+            <Card label="Entries" value={data.totals.entries} helper="จำนวนบันทึกสุขภาพออนไลน์" tone="blue" />
           </div>
-        ) : null}
-      </div>
+          <SecurityPanel />
+          <ActivityFeed items={data.activity.slice(0, 8)} />
+        </>
+      ) : null}
+
+      {section === "support" ? <SupportInbox messages={data.supportMessages} /> : null}
+      {section === "activity" ? <ActivityFeed items={data.activity} /> : null}
+
+      {section === "users" || section === "premium" ? (
+        <>
+          <FilterBar query={query} status={status} sync={sync} section={section} />
+          <div style={{ display: "grid", gap: 14 }}>
+            {visibleUsers.map((user) => (
+              <UserCard key={user.id} user={user} query={query} status={status} sync={sync} />
+            ))}
+            {visibleUsers.length === 0 ? (
+              <div style={{ padding: 30, textAlign: "center", color: "#77777f", background: "#1a1a1c", borderRadius: 18 }}>
+                ไม่พบผู้ใช้ตามตัวกรองนี้
+              </div>
+            ) : null}
+          </div>
+        </>
+      ) : null}
 
       <div style={{ color: "#77777f", fontSize: "0.76rem", marginTop: 18 }}>
         อัปเดตล่าสุด {formatDateTime(data.generatedAt)}

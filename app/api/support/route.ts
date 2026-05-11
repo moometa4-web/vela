@@ -47,12 +47,14 @@ export async function OPTIONS() {
 
 async function readSupportReplies(payload: Record<string, unknown>) {
   const { config } = getAdminConfig();
-  if (!config) return { ok: false, status: 503, body: { ok: false, error: "support_not_configured", replies: [] } };
+  if (!config) {
+    return { ok: false, status: 503, body: { ok: false, error: "support_not_configured", replies: [], messages: [] } };
+  }
 
   const playerCode = safeText(payload.playerCode, 24);
   const email = safeText(payload.email, 180).toLowerCase();
   if (!playerCode && !email) {
-    return { ok: false, status: 400, body: { ok: false, error: "missing_identity", replies: [] } };
+    return { ok: false, status: 400, body: { ok: false, error: "missing_identity", replies: [], messages: [] } };
   }
 
   const headers = {
@@ -61,6 +63,7 @@ async function readSupportReplies(payload: Record<string, unknown>) {
     "Content-Type": "application/json",
   };
   const replies: Array<{ id: string; supportId: string; reply: string; adminName: string; createdAt: string }> = [];
+  const messages: Array<{ id: string; category: string; message: string; status: string; createdAt: string }> = [];
 
   if (playerCode) {
     try {
@@ -82,11 +85,53 @@ async function readSupportReplies(payload: Record<string, unknown>) {
     } catch {
       // Audit fallback below keeps replies visible before the reply table exists.
     }
+
+    try {
+      const response = await fetch(
+        `${config.supabaseUrl}/rest/v1/vela_support_messages?select=id,category,message,status,created_at&player_code=eq.${encodeURIComponent(playerCode)}&order=created_at.desc&limit=20`,
+        { headers, cache: "no-store" },
+      );
+
+      if (response.ok) {
+        const rows = (await response.json()) as Array<Record<string, unknown>>;
+        messages.push(...rows.map((row) => ({
+          id: safeText(row.id, 120),
+          category: safeText(row.category, 32) || "other",
+          message: safeText(row.message, 1200),
+          status: safeText(row.status, 32) || "open",
+          createdAt: safeText(row.created_at, 80),
+        })));
+      }
+    } catch {
+      // Audit fallback below keeps messages visible before the message table exists.
+    }
+  }
+
+  if (email) {
+    try {
+      const response = await fetch(
+        `${config.supabaseUrl}/rest/v1/vela_support_messages?select=id,category,message,status,created_at&email=eq.${encodeURIComponent(email)}&order=created_at.desc&limit=20`,
+        { headers, cache: "no-store" },
+      );
+
+      if (response.ok) {
+        const rows = (await response.json()) as Array<Record<string, unknown>>;
+        messages.push(...rows.map((row) => ({
+          id: safeText(row.id, 120),
+          category: safeText(row.category, 32) || "other",
+          message: safeText(row.message, 1200),
+          status: safeText(row.status, 32) || "open",
+          createdAt: safeText(row.created_at, 80),
+        })));
+      }
+    } catch {
+      // Audit fallback below keeps messages visible before the message table exists.
+    }
   }
 
   try {
     const response = await fetch(
-      `${config.supabaseUrl}/rest/v1/vela_admin_audit_logs?select=id,actor,action,metadata,created_at&action=eq.support.reply&order=created_at.desc&limit=80`,
+      `${config.supabaseUrl}/rest/v1/vela_admin_audit_logs?select=id,actor,action,metadata,created_at&action=in.(support.reply,support.message)&order=created_at.desc&limit=120`,
       { headers, cache: "no-store" },
     );
 
@@ -94,16 +139,19 @@ async function readSupportReplies(payload: Record<string, unknown>) {
       const rows = (await response.json()) as Array<{
         id?: string;
         actor?: string;
+        action?: string;
         metadata?: Record<string, unknown> | null;
         created_at?: string;
       }>;
-      replies.push(...rows
-        .filter((row) => {
+      const matchingRows = rows.filter((row) => {
           const metadata = row.metadata ?? {};
           const replyPlayerCode = safeText(metadata.player_code, 24);
           const replyEmail = safeText(metadata.email, 180).toLowerCase();
           return Boolean((playerCode && replyPlayerCode === playerCode) || (email && replyEmail === email));
-        })
+        });
+
+      replies.push(...matchingRows
+        .filter((row) => row.action === "support.reply")
         .map((row) => {
           const metadata = row.metadata ?? {};
           return {
@@ -111,6 +159,19 @@ async function readSupportReplies(payload: Record<string, unknown>) {
             supportId: safeText(metadata.support_id, 120),
             reply: safeText(metadata.reply, 1600),
             adminName: safeText(row.actor, 120) || safeText(metadata.admin_actor, 120) || "Admin",
+            createdAt: safeText(row.created_at, 80),
+          };
+        }));
+
+      messages.push(...matchingRows
+        .filter((row) => row.action === "support.message")
+        .map((row) => {
+          const metadata = row.metadata ?? {};
+          return {
+            id: `audit-${safeText(row.id, 120)}`,
+            category: safeText(metadata.category, 32) || "other",
+            message: safeText(metadata.message, 1200),
+            status: "open",
             createdAt: safeText(row.created_at, 80),
           };
         }));
@@ -122,8 +183,11 @@ async function readSupportReplies(payload: Record<string, unknown>) {
   const uniqueReplies = Array.from(new Map(replies.filter((reply) => reply.reply).map((reply) => [reply.id, reply])).values())
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
     .slice(0, 20);
+  const uniqueMessages = Array.from(new Map(messages.filter((message) => message.message).map((message) => [message.id, message])).values())
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+    .slice(0, 20);
 
-  return { ok: true, status: 200, body: { ok: true, replies: uniqueReplies } };
+  return { ok: true, status: 200, body: { ok: true, replies: uniqueReplies, messages: uniqueMessages } };
 }
 
 export async function POST(request: Request) {
@@ -170,7 +234,7 @@ export async function POST(request: Request) {
     apikey: config.serviceRoleKey,
     Authorization: `Bearer ${config.serviceRoleKey}`,
     "Content-Type": "application/json",
-    Prefer: "return=minimal",
+    Prefer: "return=representation",
   };
 
   try {
@@ -182,7 +246,19 @@ export async function POST(request: Request) {
     });
 
     if (response.ok) {
-      return supportJson({ ok: true, stored: "support_messages" });
+      const rows = (await response.json().catch(() => [])) as Array<Record<string, unknown>>;
+      const row = rows[0] ?? {};
+      return supportJson({
+        ok: true,
+        stored: "support_messages",
+        message: {
+          id: safeText(row.id, 120),
+          category: normalizedCategory,
+          message,
+          status: safeText(row.status, 32) || "open",
+          createdAt: safeText(row.created_at, 80) || new Date().toISOString(),
+        },
+      });
     }
   } catch {
     // Fall back to audit logs below; this keeps support usable before the schema is migrated.
@@ -211,7 +287,17 @@ export async function POST(request: Request) {
     });
 
     if (response.ok) {
-      return supportJson({ ok: true, stored: "admin_audit_logs" });
+      return supportJson({
+        ok: true,
+        stored: "admin_audit_logs",
+        message: {
+          id: `local-${Date.now()}`,
+          category: normalizedCategory,
+          message,
+          status: "open",
+          createdAt: new Date().toISOString(),
+        },
+      });
     }
   } catch {
     // Return the generic error below.

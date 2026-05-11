@@ -4,6 +4,7 @@ import {
   DEFAULT_FOOD_FAVORITES,
   DEFAULT_GOALS,
   DEFAULT_HEALTH_SYNC,
+  DEFAULT_PERFORMANCE_RECORDS,
   DEFAULT_PREFERENCES,
   DEFAULT_REMINDERS,
   DEFAULT_SUBSCRIPTION,
@@ -32,6 +33,7 @@ import type {
   UserAccount,
   WeekStartsOn,
   PublicFriendCard,
+  PerformanceRecords,
   SubscriptionEntitlement,
   SubscriptionSource,
   SubscriptionState,
@@ -246,6 +248,49 @@ function sanitizeHealthSync(value: unknown): HealthSyncState {
   };
 }
 
+function sanitizeStepRecordBonus(value: unknown): null | PerformanceRecords["stepBonuses"][string] {
+  if (!value || typeof value !== "object") return null;
+  const record = value as Partial<PerformanceRecords["stepBonuses"][string]>;
+  const dateKey = typeof record.dateKey === "string" ? record.dateKey.trim() : "";
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return null;
+
+  return {
+    dateKey,
+    previousBest: Math.max(0, Math.round(Number(record.previousBest) || 0)),
+    newBest: Math.max(0, Math.round(Number(record.newBest) || 0)),
+    bonusExp: Math.max(0, Math.round(Number(record.bonusExp) || 0)),
+    createdAt: typeof record.createdAt === "string" ? record.createdAt : new Date().toISOString(),
+  };
+}
+
+function sanitizePerformanceRecords(value: unknown): PerformanceRecords {
+  if (!value || typeof value !== "object") {
+    return {
+      ...DEFAULT_PERFORMANCE_RECORDS,
+      stepBonuses: {},
+    };
+  }
+
+  const record = value as Partial<PerformanceRecords>;
+  const stepBonuses = Object.fromEntries(
+    Object.entries(record.stepBonuses ?? {})
+      .map(([dateKey, bonus]) => {
+        const safeBonus = sanitizeStepRecordBonus({
+          ...(bonus && typeof bonus === "object" ? bonus : {}),
+          dateKey,
+        });
+        return safeBonus ? [safeBonus.dateKey, safeBonus] : null;
+      })
+      .filter((entry): entry is [string, PerformanceRecords["stepBonuses"][string]] => entry !== null),
+  );
+
+  return {
+    bestSteps: Math.max(0, Math.round(Number(record.bestSteps) || 0)),
+    bestStepsDate: typeof record.bestStepsDate === "string" ? record.bestStepsDate.trim().slice(0, 10) : "",
+    stepBonuses,
+  };
+}
+
 function sanitizeSubscriptionStatus(value: unknown): SubscriptionStatus {
   return value === "trial" ||
     value === "active" ||
@@ -422,6 +467,10 @@ export function createDefaultState(todayKey = getDateKey()): AppState {
     subscription: {
       ...DEFAULT_SUBSCRIPTION,
     },
+    records: {
+      ...DEFAULT_PERFORMANCE_RECORDS,
+      stepBonuses: {},
+    },
     entries: {
       [todayKey]: DEFAULT_ENTRY,
     },
@@ -476,6 +525,10 @@ function migrateLegacyState(todayKey = getDateKey()): AppState {
     subscription: {
       ...DEFAULT_SUBSCRIPTION,
     },
+    records: {
+      ...DEFAULT_PERFORMANCE_RECORDS,
+      stepBonuses: {},
+    },
     entries: {
       ...(hasLegacyData ? migratedEntries : {}),
       [todayKey]: migratedEntries[todayKey] ? migratedEntries[todayKey] : DEFAULT_ENTRY,
@@ -513,6 +566,7 @@ export function sanitizeState(value: unknown, todayKey = getDateKey()): AppState
     friends: sanitizeFriends(record.friends),
     healthSync: sanitizeHealthSync(record.healthSync),
     subscription: sanitizeSubscription(record.subscription),
+    records: sanitizePerformanceRecords(record.records),
     entries: mergedEntries,
   };
 }

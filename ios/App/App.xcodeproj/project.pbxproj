@@ -334,13 +334,13 @@
 				INFOPLIST_KEY_CFBundleDisplayName = "Vela Watch";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown";
 				INFOPLIST_KEY_WKApplication = YES;
-				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = com.vela.health;
+				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = com.nestjpg.velahealth.dev;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.vela.health.watchkitapp;
+				PRODUCT_BUNDLE_IDENTIFIER = com.nestjpg.velahealth.dev.watchkitapp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = watchos;
 				SKIP_INSTALL = YES;
@@ -521,13 +521,13 @@
 				INFOPLIST_KEY_CFBundleDisplayName = "Vela Watch";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown";
 				INFOPLIST_KEY_WKApplication = YES;
-				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = com.vela.health;
+				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = com.nestjpg.velahealth.dev;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.vela.health.watchkitapp;
+				PRODUCT_BUNDLE_IDENTIFIER = com.nestjpg.velahealth.dev.watchkitapp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = watchos;
 				SKIP_INSTALL = YES;

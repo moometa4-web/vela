@@ -187,6 +187,20 @@ export interface SubscriptionState {
   environment: "unknown" | "sandbox" | "production";
 }
 
+export interface StepRecordBonus {
+  dateKey: string;
+  previousBest: number;
+  newBest: number;
+  bonusExp: number;
+  createdAt: string;
+}
+
+export interface PerformanceRecords {
+  bestSteps: number;
+  bestStepsDate: string;
+  stepBonuses: Record<string, StepRecordBonus>;
+}
+
 export interface AppState {
   version: number;
   createdAt: string;
@@ -199,6 +213,7 @@ export interface AppState {
   friends: FriendProfile[];
   healthSync: HealthSyncState;
   subscription: SubscriptionState;
+  records: PerformanceRecords;
   entries: Record<string, HealthEntry>;
 }
 

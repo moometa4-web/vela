@@ -1,9 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import Link from 'next/link';
 
-import { DEFAULT_ENTRY, DEFAULT_GOALS, DEFAULT_PREFERENCES, DEFAULT_REMINDERS, DEFAULT_SUBSCRIPTION, FRIEND_CARD_REGISTRY_KEY, FRIEND_CARD_VERSION, REMINDER_LOG_KEY, STORAGE_KEY, VELA_PREMIUM_MONTHLY_PRICE_THB, VELA_PREMIUM_PRODUCT_ID } from '@/lib/health/constants';
+import { DEFAULT_ENTRY, DEFAULT_GOALS, DEFAULT_PERFORMANCE_RECORDS, DEFAULT_PREFERENCES, DEFAULT_REMINDERS, DEFAULT_SUBSCRIPTION, FRIEND_CARD_REGISTRY_KEY, FRIEND_CARD_VERSION, REMINDER_LOG_KEY, STORAGE_KEY, VELA_PREMIUM_MONTHLY_PRICE_THB, VELA_PREMIUM_PRODUCT_ID } from '@/lib/health/constants';
 import FloatingDevTools from '@/components/vela/FloatingDevTools';
 import { createPreviewTrial, formatSubscriptionDate, getSubscriptionDisplayStatus, isPremiumEntitled, mergeSubscriptionStatus } from '@/lib/health/billing';
 import { type AdRewardGrant, type AdWatchState, claimAdReward, isFeatureUnlocked, loadAdState, saveAdState, FREE_FOOD_FAVORITES_LIMIT, canWatchRewardedAd, getAvailableCampaigns, DEMO_CAMPAIGNS } from '@/lib/health/ads';
@@ -16,6 +16,7 @@ import {
   clearVelaAuthParamsFromCurrentUrl,
   clearVelaCloudSession,
   fetchVelaCloudFriends,
+  fetchVelaGlobalLeaderboard,
   fetchVelaCloudProfile,
   fetchVelaCloudSubscription,
   findVelaCloudFriendByCode,
@@ -92,6 +93,7 @@ import type {
   MealType,
   MetricId,
   MoodId,
+  PerformanceRecords,
   ProgressPhoto,
   PublicFriendCard,
   ReminderId,
@@ -136,6 +138,26 @@ interface SupportReply {
   reply: string;
   adminName: string;
   createdAt: string;
+}
+
+interface SupportThread {
+  id: string;
+  category: SupportCategory;
+  message: string;
+  status: 'open' | 'read' | 'closed';
+  createdAt: string;
+  replies: SupportReply[];
+}
+
+interface LeaderboardEntry {
+  name: string;
+  level: number;
+  exp: number;
+  isMe: boolean;
+  code: string;
+  mood: FriendMoodId;
+  profilePhoto: ProgressPhoto | null;
+  playerRank: ReturnType<typeof getPlayerRank>;
 }
 
 interface DailyExpSummary {
@@ -189,6 +211,18 @@ const P_RANKS_BY_LANGUAGE: Record<AppLanguage, string[]> = {
   en: P_RANKS,
   th: ['มือใหม่', 'เริ่มคล่อง', 'นักสู้', 'มาสเตอร์', 'ตำนาน'],
 };
+const PLAYER_RANK_TIERS = [
+  { id: 'rookie', minLevel: 1, labelEn: 'Rookie', labelTh: 'มือใหม่', icon: 'diamond', accent: '#94A3B8' },
+  { id: 'bronze', minLevel: 3, labelEn: 'Bronze', labelTh: 'บรอนซ์', icon: 'double-diamond', accent: '#CD7F32' },
+  { id: 'silver', minLevel: 6, labelEn: 'Silver', labelTh: 'ซิลเวอร์', icon: 'star', accent: '#C0C7D1' },
+  { id: 'gold', minLevel: 10, labelEn: 'Gold', labelTh: 'โกลด์', icon: 'star', accent: '#FFB347' },
+  { id: 'emerald', minLevel: 14, labelEn: 'Emerald', labelTh: 'มรกต', icon: 'gem', accent: '#34D399' },
+  { id: 'platinum', minLevel: 18, labelEn: 'Platinum', labelTh: 'แพลทินัม', icon: 'crown', accent: '#7DD3FC' },
+  { id: 'diamond', minLevel: 23, labelEn: 'Diamond', labelTh: 'ไดมอนด์', icon: 'crown', accent: '#8B5CF6' },
+  { id: 'master', minLevel: 28, labelEn: 'Master', labelTh: 'มาสเตอร์', icon: 'sword', accent: '#F43F5E' },
+  { id: 'grandmaster', minLevel: 35, labelEn: 'Grandmaster', labelTh: 'แกรนด์มาสเตอร์', icon: 'wings', accent: '#F59E0B' },
+  { id: 'legend', minLevel: 45, labelEn: 'Legend', labelTh: 'ตำนาน', icon: 'flame', accent: '#FF6B00' },
+] as const;
 const EN_DAYS = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
 const EN_DAYS_MON = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
 const TH_DAYS = ['อา','จ','อ','พ','พฤ','ศ','ส'];
@@ -751,6 +785,7 @@ const UI_COPY = {
       pendingExp: 'Today pending',
       finalExpHelper: 'EXP is finalized after the day ends.',
       foodEnergy: 'Food & Energy',
+      caloriesExercise: 'Exercise Burn',
       caloriesUsedToday: 'Used Today',
       caloriesIn: 'Calories In',
       caloriesRemaining: 'Remaining',
@@ -1090,9 +1125,10 @@ const UI_COPY = {
       pendingExp: 'รอสรุปวันนี้',
       finalExpHelper: 'EXP จะเข้าหลังจบวัน',
       foodEnergy: 'อาหาร & พลังงาน',
+      caloriesExercise: 'แคลออกกำลัง',
       caloriesUsedToday: 'แคลที่ใช้วันนี้',
       caloriesIn: 'แคลอรีที่กิน',
-      caloriesRemaining: 'เหลือจากเป้า',
+      caloriesRemaining: 'เหลือ/เกิน',
       caloriesUsedSourceApple: 'Health: พัก + กิจกรรม',
       caloriesUsedSourceManual: 'จาก TDEE ที่กรอก',
       caloriesUsedSourceEstimate: 'BMR + กิจกรรมโดยประมาณ',
@@ -1348,6 +1384,251 @@ function calcTotal(entry: Partial<HealthEntry> | undefined, goals: Goals): numbe
   return getDailyScore(normalizeEntry(entry), goals);
 }
 
+function getPlayerRank(level: number, language: AppLanguage) {
+  const safeLevel = Math.max(1, Math.floor(level || 1));
+  const tier = [...PLAYER_RANK_TIERS]
+    .reverse()
+    .find((item) => safeLevel >= item.minLevel) ?? PLAYER_RANK_TIERS[0];
+  return getPlayerRankTierDisplay(tier, language);
+}
+
+function getPlayerRankTierDisplay(tier: (typeof PLAYER_RANK_TIERS)[number], language: AppLanguage) {
+  return {
+    ...tier,
+    label: language === 'th' ? tier.labelTh : tier.labelEn,
+    next: PLAYER_RANK_TIERS.find((item) => item.minLevel > tier.minLevel) ?? null,
+  };
+}
+
+function RankEmblem({
+  rank,
+  size = 34,
+}: {
+  rank: ReturnType<typeof getPlayerRankTierDisplay>;
+  size?: number;
+}) {
+  const accent = rank.accent;
+  const rankSvgId = useId().replace(/:/g, '');
+  const gradientId = `rank-gradient-${rank.id}-${rankSvgId}`;
+  const glowId = `rank-glow-${rank.id}-${rankSvgId}`;
+  return (
+    <span
+      className="rank-emblem"
+      style={{ width: size, height: size, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
+      aria-hidden="true"
+    >
+      <svg viewBox="0 0 64 64" width="100%" height="100%">
+        <defs>
+          <linearGradient id={gradientId} x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor="#FFF" stopOpacity="0.35" />
+            <stop offset="100%" stopColor={accent} stopOpacity="1" />
+          </linearGradient>
+          <filter id={glowId} x="-40%" y="-40%" width="180%" height="180%">
+            <feDropShadow dx="0" dy="0" stdDeviation="3" floodColor={accent} floodOpacity="0.55"/>
+          </filter>
+        </defs>
+        {rank.id === 'rookie' && (
+          /* Simple shield shape */
+          <g filter={`url(#${glowId})`}>
+            <path d="M32 6 L52 18 V38 Q52 52 32 60 Q12 52 12 38 V18 Z"
+              fill={`url(#${gradientId})`} stroke={accent} strokeWidth="2"/>
+            <path d="M32 22 L36 30 L32 34 L28 30 Z"
+              fill="#FFF" opacity="0.85"/>
+          </g>
+        )}
+        {rank.id === 'bronze' && (
+          /* Double diamond / shield with two gems */
+          <g filter={`url(#${glowId})`}>
+            <path d="M32 6 L52 18 V38 Q52 52 32 60 Q12 52 12 38 V18 Z"
+              fill={`url(#${gradientId})`} stroke={accent} strokeWidth="2"/>
+            <path d="M32 16 L38 24 L32 30 L26 24 Z"
+              fill="#FFF" opacity="0.9"/>
+            <path d="M32 30 L38 38 L32 44 L26 38 Z"
+              fill="#FFF" opacity="0.6"/>
+          </g>
+        )}
+        {rank.id === 'silver' && (
+          /* Circle with star */
+          <g filter={`url(#${glowId})`}>
+            <circle cx="32" cy="32" r="26" fill={`url(#${gradientId})`} stroke={accent} strokeWidth="2.5"/>
+            <path d="M32 12 L36.5 23 L48 24.5 L39.5 32.5 L41.5 44 L32 38.5 L22.5 44 L24.5 32.5 L16 24.5 L27.5 23 Z"
+              fill="#FFF" opacity="0.9"/>
+          </g>
+        )}
+        {rank.id === 'gold' && (
+          /* Circle with star + laurel accents */
+          <g filter={`url(#${glowId})`}>
+            <circle cx="32" cy="32" r="26" fill={`url(#${gradientId})`} stroke={accent} strokeWidth="2.5"/>
+            <path d="M32 14 L35.8 23.5 L46 24.8 L38.5 31.8 L40.2 42 L32 37.2 L23.8 42 L25.5 31.8 L18 24.8 L28.2 23.5 Z"
+              fill="#FFF" opacity="0.92"/>
+            {/* Small laurel leaves */}
+            <path d="M10 48 Q16 38 14 28" fill="none" stroke="#FFF" strokeWidth="1.5" opacity="0.35"/>
+            <path d="M54 48 Q48 38 50 28" fill="none" stroke="#FFF" strokeWidth="1.5" opacity="0.35"/>
+          </g>
+        )}
+        {rank.id === 'platinum' && (
+          /* Hexagonal badge with crown */
+          <g filter={`url(#${glowId})`}>
+            <path d="M32 4 L56 18 V46 L32 60 L8 46 V18 Z"
+              fill={`url(#${gradientId})`} stroke={accent} strokeWidth="2"/>
+            <path d="M18 36 h28 l3-16 -9 7 -8-11 -8 11 -9-7 3 16Z"
+              fill="#FFF" opacity="0.9"/>
+            <rect x="18" y="38" width="28" height="4" rx="2" fill="#FFF" opacity="0.7"/>
+          </g>
+        )}
+        {rank.id === 'diamond' && (
+          /* Ornate hexagon with crown + gem sparkle */
+          <g filter={`url(#${glowId})`}>
+            <path d="M32 4 L56 18 V46 L32 60 L8 46 V18 Z"
+              fill={`url(#${gradientId})`} stroke={accent} strokeWidth="2.5"/>
+            <path d="M32 4 L56 18 V46 L32 60 L8 46 V18 Z"
+              fill="none" stroke="#FFF" strokeWidth="1" opacity="0.25" strokeDasharray="3 2"/>
+            <path d="M18 36 h28 l3-16 -9 7 -8-11 -8 11 -9-7 3 16Z"
+              fill="#FFF" opacity="0.9"/>
+            <rect x="18" y="38" width="28" height="4" rx="2" fill="#FFF" opacity="0.7"/>
+            <path d="M32 8 L33 11 L36 12 L33 13 L32 16 L31 13 L28 12 L31 11 Z"
+              fill="#FFF" opacity="0.8"/>
+          </g>
+        )}
+        {rank.id === 'emerald' && (
+          /* Pentagon with faceted gem */
+          <g filter={`url(#${glowId})`}>
+            <path d="M32 4 L58 24 L48 58 L16 58 L6 24 Z"
+              fill={`url(#${gradientId})`} stroke={accent} strokeWidth="2"/>
+            {/* Emerald cut gem */}
+            <path d="M32 18 L42 28 L38 46 L26 46 L22 28 Z"
+              fill="#FFF" opacity="0.85"/>
+            <path d="M26 28 L38 28" stroke={accent} strokeWidth="1.5" opacity="0.5"/>
+          </g>
+        )}
+        {rank.id === 'master' && (
+          /* Ornate shield with crossed swords */
+          <g filter={`url(#${glowId})`}>
+            <path d="M32 4 L56 16 V40 Q56 56 32 62 Q8 56 8 40 V16 Z"
+              fill={`url(#${gradientId})`} stroke={accent} strokeWidth="2.5"/>
+            <path d="M32 4 L56 16 V40 Q56 56 32 62 Q8 56 8 40 V16 Z"
+              fill="none" stroke="#FFF" strokeWidth="0.8" opacity="0.2"/>
+            {/* Crossed swords */}
+            <line x1="20" y1="18" x2="44" y2="48" stroke="#FFF" strokeWidth="3" strokeLinecap="round" opacity="0.9"/>
+            <line x1="44" y1="18" x2="20" y2="48" stroke="#FFF" strokeWidth="3" strokeLinecap="round" opacity="0.9"/>
+            {/* Sword guards */}
+            <circle cx="32" cy="33" r="4" fill="#FFF" opacity="0.7"/>
+          </g>
+        )}
+        {rank.id === 'grandmaster' && (
+          /* Winged emblem with star */
+          <g filter={`url(#${glowId})`}>
+            <circle cx="32" cy="32" r="20" fill={`url(#${gradientId})`} stroke={accent} strokeWidth="2.5"/>
+            {/* Wings */}
+            <path d="M12 32 Q4 22 2 10 Q10 18 18 22 Z" fill={accent} opacity="0.7"/>
+            <path d="M52 32 Q60 22 62 10 Q54 18 46 22 Z" fill={accent} opacity="0.7"/>
+            <path d="M12 32 Q4 40 6 50 Q12 42 18 40 Z" fill={accent} opacity="0.5"/>
+            <path d="M52 32 Q60 40 58 50 Q52 42 46 40 Z" fill={accent} opacity="0.5"/>
+            {/* Star in center */}
+            <path d="M32 18 L35 27 L44 28 L37.5 34 L39 43 L32 39 L25 43 L26.5 34 L20 28 L29 27 Z"
+              fill="#FFF" opacity="0.92"/>
+          </g>
+        )}
+        {rank.id === 'legend' && (
+          /* Flaming crown — ultimate rank */
+          <g filter={`url(#${glowId})`}>
+            {/* Fire background */}
+            <path d="M32 2 Q40 14 44 8 Q46 20 54 14 Q50 28 56 24 L56 46 L32 60 L8 46 L8 24 Q14 28 14 14 Q22 20 20 8 Q24 14 32 2Z"
+              fill={`url(#${gradientId})`} stroke={accent} strokeWidth="2"/>
+            <path d="M32 6 Q38 16 42 12 Q42 22 48 18 L48 44 L32 54 L16 44 L16 18 Q22 22 22 12 Q26 16 32 6Z"
+              fill="#FFF" opacity="0.12"/>
+            {/* Crown */}
+            <path d="M18 38 h28 l3-14 -9 6 -8-10 -8 10 -9-6 3 14Z"
+              fill="#FFF" opacity="0.92"/>
+            <rect x="18" y="40" width="28" height="4" rx="2" fill="#FFF" opacity="0.7"/>
+            {/* Sparkles */}
+            <circle cx="32" cy="12" r="2" fill="#FFF" opacity="0.9"/>
+            <circle cx="22" cy="18" r="1.2" fill="#FFF" opacity="0.6"/>
+            <circle cx="42" cy="18" r="1.2" fill="#FFF" opacity="0.6"/>
+          </g>
+        )}
+      </svg>
+    </span>
+  );
+}
+
+function getBestStepsBefore(entries: Record<string, HealthEntry>, dateKey: string): { steps: number; dateKey: string } {
+  return Object.entries(entries).reduce(
+    (best, [entryDateKey, entry]) => {
+      if (entryDateKey === dateKey || entryDateKey > dateKey) return best;
+      const steps = Math.max(0, Math.round(normalizeEntry(entry).steps || 0));
+      return steps > best.steps ? { steps, dateKey: entryDateKey } : best;
+    },
+    { steps: 0, dateKey: '' },
+  );
+}
+
+function getStepRecordBonusExp(previousBest: number, nextSteps: number): number {
+  if (previousBest <= 0 || nextSteps <= previousBest) return 0;
+  const improvement = nextSteps - previousBest;
+  return Math.min(80, 20 + Math.floor(improvement / 1000) * 5);
+}
+
+function getStepRecordBonusTotal(
+  records: PerformanceRecords | undefined,
+  predicate: (dateKey: string) => boolean = () => true,
+): number {
+  return Object.values(records?.stepBonuses ?? {}).reduce(
+    (sum, bonus) => sum + (predicate(bonus.dateKey) ? Math.max(0, bonus.bonusExp) : 0),
+    0,
+  );
+}
+
+function applyStepRecordState(current: AppState, dateKey: string, nextEntry: HealthEntry): AppState {
+  const records = current.records ?? DEFAULT_PERFORMANCE_RECORDS;
+  const nextSteps = Math.max(0, Math.round(nextEntry.steps || 0));
+  const previousBest = getBestStepsBefore(current.entries, dateKey);
+  const existingBonus = records.stepBonuses?.[dateKey];
+  const nextBestSteps = Math.max(records.bestSteps || 0, previousBest.steps, nextSteps);
+  const nextBestDate = nextBestSteps === nextSteps
+    ? dateKey
+    : records.bestStepsDate || previousBest.dateKey;
+  const baseState: AppState = {
+    ...current,
+    records: {
+      ...records,
+      bestSteps: nextBestSteps,
+      bestStepsDate: nextBestDate,
+      stepBonuses: {
+        ...(records.stepBonuses ?? {}),
+      },
+    },
+    entries: {
+      ...current.entries,
+      [dateKey]: nextEntry,
+    },
+  };
+
+  if (existingBonus && existingBonus.newBest >= nextSteps) return baseState;
+
+  const bonusExp = getStepRecordBonusExp(previousBest.steps, nextSteps);
+  if (bonusExp <= 0) return baseState;
+
+  return {
+    ...baseState,
+    records: {
+      ...baseState.records,
+      bestSteps: Math.max(baseState.records.bestSteps, nextSteps),
+      bestStepsDate: dateKey,
+      stepBonuses: {
+        ...baseState.records.stepBonuses,
+        [dateKey]: {
+          dateKey,
+          previousBest: previousBest.steps,
+          newBest: nextSteps,
+          bonusExp,
+          createdAt: new Date().toISOString(),
+        },
+      },
+    },
+  };
+}
+
 
 function getPetMood(mood: MoodId | undefined): PetMood {
   if (mood === 'sad') return 'sad';
@@ -1439,6 +1720,7 @@ function getCloudStateSignature(state: AppState, levelBonus: number): string {
     friends: safeState.friends,
     healthSync: safeState.healthSync,
     subscription: safeState.subscription,
+    records: safeState.records,
     entries: safeState.entries,
     levelBonus,
   });
@@ -1591,6 +1873,60 @@ function getSupportApiUrl(): string {
   return FALLBACK_SUPPORT_API_URL;
 }
 
+function isSupportCategory(value: string): value is SupportCategory {
+  return SUPPORT_CATEGORIES.includes(value as SupportCategory);
+}
+
+function normalizeSupportThread(value: unknown): SupportThread | null {
+  if (!value || typeof value !== 'object') return null;
+  const record = value as Partial<SupportThread>;
+  const id = typeof record.id === 'string' && record.id.trim() ? record.id.trim() : `local-${Date.now()}`;
+  const category = typeof record.category === 'string' && isSupportCategory(record.category) ? record.category : 'other';
+  const message = typeof record.message === 'string' ? record.message.trim() : '';
+  if (!message) return null;
+
+  return {
+    id,
+    category,
+    message,
+    status: record.status === 'read' || record.status === 'closed' ? record.status : 'open',
+    createdAt: typeof record.createdAt === 'string' ? record.createdAt : new Date().toISOString(),
+    replies: [],
+  };
+}
+
+function buildSupportThreads(messages: SupportThread[], replies: SupportReply[]): SupportThread[] {
+  const threads = new Map(messages.map((message) => [message.id, { ...message, replies: [] as SupportReply[] }]));
+
+  for (const reply of replies) {
+    const supportId = reply.supportId || `reply-${reply.id}`;
+    const thread = threads.get(supportId);
+    if (thread) {
+      thread.replies.push(reply);
+    } else {
+      threads.set(supportId, {
+        id: supportId,
+        category: 'other',
+        message: '',
+        status: 'read',
+        createdAt: reply.createdAt,
+        replies: [reply],
+      });
+    }
+  }
+
+  return Array.from(threads.values())
+    .map((thread) => ({
+      ...thread,
+      replies: [...thread.replies].sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()),
+    }))
+    .sort((a, b) => {
+      const aLatest = a.replies.at(-1)?.createdAt ?? a.createdAt;
+      const bLatest = b.replies.at(-1)?.createdAt ?? b.createdAt;
+      return new Date(bLatest).getTime() - new Date(aLatest).getTime();
+    });
+}
+
 function getRecentHealthDateKeys(endDateKey: string, dayCount: number) {
   return Array.from({ length: dayCount }, (_, index) => shiftDateKey(endDateKey, index - dayCount + 1));
 }
@@ -1633,6 +1969,45 @@ function CollapsibleSettingsCard({
       </summary>
       <div className="settings-panel-body">{children}</div>
     </details>
+  );
+}
+
+function DefaultPersonAvatar({
+  size = 30,
+  highlight = false,
+}: {
+  size?: number;
+  highlight?: boolean;
+}) {
+  const wrapperStyle: CSSProperties = {
+    width: size,
+    height: size,
+    borderRadius: '50%',
+    flexShrink: 0,
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+    background: highlight
+      ? 'linear-gradient(135deg, rgba(255,107,0,0.22), rgba(255,179,71,0.1))'
+      : 'linear-gradient(135deg, rgba(255,255,255,0.14), rgba(255,255,255,0.05))',
+    border: highlight ? '2px solid rgba(255,107,0,0.72)' : '1px solid rgba(255,255,255,0.14)',
+    boxShadow: highlight ? '0 0 18px rgba(255,107,0,0.22)' : 'none',
+    color: highlight ? '#FFB347' : 'rgba(255,255,255,0.72)',
+  };
+
+  return (
+    <span style={wrapperStyle} aria-hidden="true">
+      <svg width="68%" height="68%" viewBox="0 0 24 24" fill="none">
+        <circle cx="12" cy="8.2" r="3.25" fill="currentColor" opacity="0.92" />
+        <path
+          d="M5.25 20.4c.72-4.1 3.1-6.15 6.75-6.15s6.03 2.05 6.75 6.15"
+          stroke="currentColor"
+          strokeWidth="2.2"
+          strokeLinecap="round"
+        />
+      </svg>
+    </span>
   );
 }
 
@@ -1751,6 +2126,12 @@ export default function VelaApp() {
   const [supportMsg, setSupportMsg] = useState('');
   const [supportMsgIsError, setSupportMsgIsError] = useState(false);
   const [supportReplies, setSupportReplies] = useState<SupportReply[]>([]);
+  const [supportThreads, setSupportThreads] = useState<SupportThread[]>([]);
+  const [supportChatOpen, setSupportChatOpen] = useState(false);
+  const [serverLeaderboard, setServerLeaderboard] = useState<PublicFriendCard[]>([]);
+  const [leaderboardSheet, setLeaderboardSheet] = useState<null | 'server' | 'friends'>(null);
+  const [serverLeaderboardBusy, setServerLeaderboardBusy] = useState(false);
+  const [rankSheetOpen, setRankSheetOpen] = useState(false);
   const [copyLabel, setCopyLabel] = useState('Copy');
   const [backupMsg, setBackupMsg] = useState('');
   const [cloudSession, setCloudSession] = useState<VelaCloudSession | null>(null);
@@ -1799,6 +2180,7 @@ export default function VelaApp() {
   const [levelUpData, setLevelUpData] = useState({ level: 2, rank: '' });
   const [levelUpCardVisible, setLevelUpCardVisible] = useState(false);
   const [dailyExpSummary, setDailyExpSummary] = useState<DailyExpSummary | null>(null);
+  const [stepRecordOpen, setStepRecordOpen] = useState(false);
   const [confettiItems, setConfettiItems] = useState<React.CSSProperties[]>([]);
   const prevLevelRef = useRef<number | null>(null);
   const hasInitializedTabRef = useRef(false);
@@ -2134,7 +2516,7 @@ export default function VelaApp() {
         health: normalizedSnapshot,
       });
 
-      return {
+      return applyStepRecordState({
         ...current,
         setupComplete: current.setupComplete,
         healthSync: {
@@ -2145,11 +2527,7 @@ export default function VelaApp() {
           lastError: '',
           latestSnapshot: normalizedSnapshot,
         },
-        entries: {
-          ...current.entries,
-          [normalizedSnapshot.dateKey]: nextEntry,
-        },
-      };
+      }, normalizedSnapshot.dateKey, nextEntry);
     });
 
     return normalizedSnapshot;
@@ -2313,11 +2691,17 @@ export default function VelaApp() {
   const lifetimeStats = getLifetimeStats(history, goals);
   const selectedFoodTotals = getFoodTotals(selectedEntry);
   const foodFavorites = appState?.profile.foodFavorites ?? [];
+  const performanceRecords = appState?.records ?? DEFAULT_PERFORMANCE_RECORDS;
+  const finalizedStepRecordExp = getStepRecordBonusTotal(performanceRecords, (dateKey) => dateKey < REAL_TODAY);
+  const todayStepRecordBonus = performanceRecords.stepBonuses[REAL_TODAY]?.bonusExp ?? 0;
+  const selectedStepRecordBonus = performanceRecords.stepBonuses[currentDate] ?? null;
+  const selectedBestBefore = getBestStepsBefore(history, currentDate);
+  const stepsUntilRecord = Math.max(0, selectedBestBefore.steps + 1 - selectedEntry.steps);
   const selectedCaloriesLabel = selectedEnergy.caloriesIn > 0
     ? `${selectedEnergy.caloriesIn.toLocaleString()} kcal`
     : language === 'th' ? 'ยังไม่มีแคลอรี' : 'No calories yet';
-  const selectedUsedCaloriesLabel = `${selectedEnergy.tdee.toLocaleString()} kcal`;
-  const selectedCaloriesRemaining = selectedEnergy.targetCalories - selectedEnergy.caloriesIn;
+  const selectedExerciseCaloriesLabel = `${selectedEnergy.activeEnergyKcal.toLocaleString()} kcal`;
+  const selectedCaloriesRemaining = selectedEnergy.tdee - selectedEnergy.caloriesIn;
   const selectedCaloriesRemainingLabel = selectedCaloriesRemaining >= 0
     ? `${selectedCaloriesRemaining.toLocaleString()} kcal`
     : language === 'th'
@@ -2329,11 +2713,17 @@ export default function VelaApp() {
       : selectedEnergy.source === 'Known TDEE'
       ? copy.home.caloriesUsedSourceManual
       : copy.home.caloriesUsedSourceEstimate;
+  const selectedRemainingTdeeHelper = `TDEE ${selectedEnergy.tdee.toLocaleString()} kcal · ${selectedUsedCaloriesHelper}`;
   const finalizedStats = getLifetimeStats(finalizedHistory, goals);
-  const todayPendingExp = getDailyScore(todayEntry, goals);
-  const monthlyBaseExp = getMonthlyTotalScore(finalizedHistory, goals, REAL_TODAY);
-  const T = finalizedStats.totalScore + localLevelBonus;
+  const todayPendingExp = getDailyScore(todayEntry, goals) + todayStepRecordBonus;
+  const monthlyBaseExp = getMonthlyTotalScore(finalizedHistory, goals, REAL_TODAY) + getStepRecordBonusTotal(performanceRecords, (dateKey) => {
+    const [year, month] = dateKey.split('-').map(Number);
+    const realToday = new Date();
+    return dateKey < REAL_TODAY && year === realToday.getFullYear() && month === realToday.getMonth() + 1;
+  });
+  const T = finalizedStats.totalScore + finalizedStepRecordExp + localLevelBonus;
   const L = getLevel(T);
+  const playerRank = getPlayerRank(L, language);
   const cloudStatus = getVelaCloudStatus();
   const cloudCanAuth = cloudStatus.configured && cloudAuthChecked && cloudAuthReady;
   const cloudBadgeLabel = !cloudStatus.configured
@@ -2706,8 +3096,10 @@ export default function VelaApp() {
     const historyBeforeSummaryDate = Object.fromEntries(
       Object.entries(history).filter(([dateKey]) => dateKey < summaryDateKey),
     );
-    const expBefore = getLifetimeStats(historyBeforeSummaryDate, goals).totalScore + localLevelBonus;
-    const exp = getDailyScore(summaryEntry, goals);
+    const expBefore = getLifetimeStats(historyBeforeSummaryDate, goals).totalScore
+      + getStepRecordBonusTotal(performanceRecords, (dateKey) => dateKey < summaryDateKey)
+      + localLevelBonus;
+    const exp = getDailyScore(summaryEntry, goals) + (performanceRecords.stepBonuses[summaryDateKey]?.bonusExp ?? 0);
     const levelBefore = getLevel(expBefore);
     const levelAfter = getLevel(expBefore + exp);
     const rankIndex = Math.min(4, Math.floor((levelAfter - 1) / 5));
@@ -2729,6 +3121,7 @@ export default function VelaApp() {
     goals,
     history,
     localLevelBonus,
+    performanceRecords,
     rankTitles,
   ]);
 
@@ -3019,31 +3412,26 @@ export default function VelaApp() {
     patchState((current) => {
       const nextEntry = normalizeEntry(current.entries[currentDate] ?? DEFAULT_ENTRY);
       nextEntry[type] = Math.max(0, nextEntry[type] + val);
-      return {
+      return applyStepRecordState({
         ...current,
         setupComplete: true,
-        entries: {
-          ...current.entries,
-          [currentDate]: nextEntry,
-        },
-      };
+      }, currentDate, nextEntry);
     });
   }, [currentDate, isFitnessMetricLocked, patchState, REAL_TODAY]);
 
   const setMetricValue = useCallback((type: MetricId, value: number) => {
     if (currentDate > REAL_TODAY) return;
     if (isFitnessMetricLocked(type)) return;
-    patchState((current) => ({
-      ...current,
-      setupComplete: true,
-      entries: {
-        ...current.entries,
-        [currentDate]: normalizeEntry({
-          ...(current.entries[currentDate] ?? DEFAULT_ENTRY),
-          [type]: Math.max(0, Number.isFinite(value) ? value : 0),
-        }),
-      },
-    }));
+    patchState((current) => {
+      const nextEntry = normalizeEntry({
+        ...(current.entries[currentDate] ?? DEFAULT_ENTRY),
+        [type]: Math.max(0, Number.isFinite(value) ? value : 0),
+      });
+      return applyStepRecordState({
+        ...current,
+        setupComplete: true,
+      }, currentDate, nextEntry);
+    });
   }, [currentDate, isFitnessMetricLocked, patchState, REAL_TODAY]);
 
   // ── Level Up detection ──
@@ -3444,12 +3832,16 @@ export default function VelaApp() {
     d.setDate(d.getDate() - (6 - i));
     const dStr = getDateKey(d);
     const dayLabels = language === 'th' ? TH_DAYS : EN_DAYS;
-    const calories = getEnergySummary(normalizeEntry(history[dStr]), energyProfile, goals).caloriesIn;
+    const entry = normalizeEntry(history[dStr]);
+    const energy = getEnergySummary(entry, energyProfile, goals);
+    const netCalories = energy.tdee - energy.caloriesIn;
+    const hasEnergy = hasEntryContent(entry);
     return {
       dStr,
       dayName: dayLabels[d.getDay()],
       dateNum: d.getDate(),
-      calories,
+      netCalories,
+      hasEnergy,
     };
   });
 
@@ -3567,11 +3959,108 @@ export default function VelaApp() {
 
   // Leaderboard
   const myLevel = L;
-  const lbEntries = [
-    { name: profileName || 'You', level: myLevel, exp: T, isMe: true, code: myCode, mood: todayMood, profilePhoto },
-    ...friends.map(f => ({ name: f.name || 'Friend', level: f.level || 1, exp: f.exp || 0, isMe: false, code: f.code, mood: f.mood || 'happy', profilePhoto: f.profilePhoto ?? null })),
+  const myLeaderboardEntry = {
+    name: profileName || 'You',
+    level: myLevel,
+    exp: T,
+    isMe: true,
+    code: myCode,
+    mood: todayMood,
+    profilePhoto,
+    playerRank,
+  } satisfies LeaderboardEntry;
+  const lbEntries: LeaderboardEntry[] = [
+    myLeaderboardEntry,
+    ...friends.map((f): LeaderboardEntry => ({
+      name: f.name || 'Friend',
+      level: f.level || 1,
+      exp: f.exp || 0,
+      isMe: false,
+      code: f.code,
+      mood: f.mood || 'happy',
+      profilePhoto: f.profilePhoto ?? null,
+      playerRank: getPlayerRank(f.level || 1, language),
+    })),
   ].sort((a, b) => b.level !== a.level ? b.level - a.level : b.exp - a.exp);
+  const serverLeaderboardMap = new Map<string, LeaderboardEntry>();
+  for (const card of serverLeaderboard.slice(0, 50)) {
+    if (!card.code) continue;
+    serverLeaderboardMap.set(card.code, {
+      name: card.name || 'Vela',
+      level: card.level || 1,
+      exp: card.exp || 0,
+      isMe: card.code === myCode,
+      code: card.code,
+      mood: card.mood || 'happy',
+      profilePhoto: card.profilePhoto ?? null,
+      playerRank: getPlayerRank(card.level || 1, language),
+    });
+  }
+  const serverEntries = Array.from(serverLeaderboardMap.values())
+    .sort((a, b) => b.exp !== a.exp ? b.exp - a.exp : b.level - a.level)
+    .slice(0, 50);
   const rankLabels = ['#1', '#2', '#3'];
+  const renderLeaderboardRows = (entries: LeaderboardEntry[], emptyText: string) => (
+    <div style={{ background: 'var(--bg-card)', borderRadius: 'var(--rad-lg)', overflow: 'hidden', border: '1px solid rgba(255,255,255,0.04)' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: '32px 1fr 64px 64px', gap: 8, padding: '10px 16px', background: 'rgba(255,255,255,0.04)', fontSize: '0.65rem', color: 'var(--text-g)', textTransform: 'uppercase', fontWeight: 700 }}>
+        <span>#</span><span>{copy.score.player}</span><span style={{ textAlign: 'center' }}>Lv.</span><span style={{ textAlign: 'right' }}>EXP</span>
+      </div>
+      {entries.map((e, i) => (
+        <div key={`${e.code}-${i}`} style={{ display: 'grid', gridTemplateColumns: '32px 1fr 64px 64px', gap: 8, padding: '12px 16px', background: e.isMe ? 'rgba(255,107,0,0.1)' : 'transparent', borderLeft: e.isMe ? '3px solid var(--orn)' : '3px solid transparent', alignItems: 'center', borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
+          <span style={{ fontSize: i < 3 ? '0.85rem' : '0.8rem', textAlign: 'center', color: 'var(--text-g)', fontWeight: 800 }}>{rankLabels[i] || `${i + 1}`}</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, overflow: 'hidden' }}>
+            {e.profilePhoto ? (
+              <img
+                src={e.profilePhoto.dataUrl}
+                alt={e.name}
+                style={{ width: 30, height: 30, borderRadius: '50%', objectFit: 'cover', flexShrink: 0, border: e.isMe ? '2px solid var(--orn)' : '1px solid rgba(255,255,255,0.16)' }}
+              />
+            ) : (
+              <DefaultPersonAvatar size={30} highlight={e.isMe} />
+            )}
+            <div style={{ minWidth: 0 }}>
+              <div style={{ color: e.isMe ? 'var(--orn)' : '#FFF', fontWeight: e.isMe ? 800 : 600, fontSize: '0.85rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{e.name}</div>
+              <div style={{ color: e.playerRank.accent, fontSize: '0.66rem', fontWeight: 900, marginTop: 2, display: 'flex', alignItems: 'center', gap: 5 }}>
+                <RankEmblem rank={e.playerRank} size={18} />
+                <span>{e.playerRank.label}</span>
+              </div>
+            </div>
+          </div>
+          <span style={{ textAlign: 'center', color: 'var(--orn)', fontSize: '0.85rem', fontWeight: 700 }}>Lv.{e.level}</span>
+          <span style={{ textAlign: 'right', color: 'var(--text-m)', fontSize: '0.8rem' }}>{e.exp.toLocaleString()}</span>
+        </div>
+      ))}
+      {entries.length === 0 && (
+        <div style={{ textAlign: 'center', padding: 20, color: 'var(--text-g)', fontSize: '0.8rem' }}>
+          {emptyText}
+        </div>
+      )}
+    </div>
+  );
+  const serverLeaderboardSection = (
+    <section style={{ marginBottom: 18 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 12 }}>
+        <h3 style={{ fontSize: '1.1rem', fontWeight: 700, color: '#FFF' }}>{language === 'th' ? 'อันดับทั้งเซิร์ฟ' : 'Server Leaderboard'}</h3>
+        <button type="button" className="leaderboard-more-btn" onClick={() => setLeaderboardSheet('server')}>
+          {language === 'th' ? 'ดู 50 อันดับ' : 'Top 50'}
+        </button>
+      </div>
+      {renderLeaderboardRows(serverEntries.slice(0, 5), serverLeaderboardBusy
+        ? language === 'th' ? 'กำลังโหลดอันดับ...' : 'Loading leaderboard...'
+        : language === 'th' ? 'ซิงก์ออนไลน์เพื่อขึ้นอันดับทั้งเซิร์ฟ' : 'Sync online to join the server leaderboard.')}
+    </section>
+  );
+  const leaderboardSection = (
+    <section style={{ marginBottom: 26 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 12 }}>
+        <h3 style={{ fontSize: '1.1rem', fontWeight: 700, color: '#FFF' }}>{copy.score.friends}</h3>
+        <button type="button" className="leaderboard-more-btn" onClick={() => setLeaderboardSheet('friends')}>
+          {language === 'th' ? 'ดูเพื่อนทั้งหมด' : 'All friends'}
+        </button>
+      </div>
+      {renderLeaderboardRows(lbEntries.slice(0, 5), copy.score.noFriends)}
+    </section>
+  );
   const friendMsgIsError = ['Code must', "That's", 'This code', 'That file', 'Could not'].some((prefix) => friendMsg.startsWith(prefix));
 
   // Goals for today
@@ -3597,7 +4086,7 @@ export default function VelaApp() {
       },
     }, REAL_TODAY);
     const statsForCloud = getLifetimeStats(stateForCloud.entries, stateForCloud.profile.goals);
-    const totalForCloud = statsForCloud.totalScore + localLevelBonus;
+    const totalForCloud = statsForCloud.totalScore + getStepRecordBonusTotal(stateForCloud.records) + localLevelBonus;
     const levelForCloud = getLevel(totalForCloud);
     const moodForCloud = getPetMood(normalizeEntry(stateForCloud.entries[REAL_TODAY]).mood);
     const publicCard = buildPublicFriendCardFromState(stateForCloud, levelForCloud, totalForCloud, moodForCloud);
@@ -3976,6 +4465,42 @@ export default function VelaApp() {
     setCloudFeedback,
   ]);
 
+  useEffect(() => {
+    if (!appState?.setupComplete || !cloudSession || !cloudSessionLoaded || !cloudBootstrapped || !cloudStatus.configured) {
+      setServerLeaderboard([]);
+      setServerLeaderboardBusy(false);
+      return;
+    }
+
+    let cancelled = false;
+    setServerLeaderboardBusy(true);
+
+    void (async () => {
+      const session = await getValidVelaCloudSession(cloudSession);
+      setCloudSession(session);
+      saveVelaCloudSession(session);
+      const cards = await fetchVelaGlobalLeaderboard(session, 50);
+      if (!cancelled) setServerLeaderboard(cards);
+    })()
+      .catch(() => {
+        if (!cancelled) setServerLeaderboard([]);
+      })
+      .finally(() => {
+        if (!cancelled) setServerLeaderboardBusy(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    appState?.setupComplete,
+    cloudBootstrapped,
+    cloudLastSync,
+    cloudSession,
+    cloudSessionLoaded,
+    cloudStatus.configured,
+  ]);
+
   const syncCloudNow = useCallback(async () => {
     setCloudBusy(true);
     try {
@@ -4239,7 +4764,7 @@ export default function VelaApp() {
         }),
       });
       if (!response.ok) throw new Error('reply_fetch_failed');
-      const payload = (await response.json()) as { replies?: SupportReply[] };
+      const payload = (await response.json()) as { replies?: SupportReply[]; messages?: unknown[] };
       const replies = Array.isArray(payload.replies)
         ? payload.replies.filter((reply): reply is SupportReply => Boolean(
             reply &&
@@ -4248,12 +4773,18 @@ export default function VelaApp() {
             typeof reply.createdAt === 'string',
           ))
         : [];
+      const messages = Array.isArray(payload.messages)
+        ? payload.messages
+            .map((message) => normalizeSupportThread(message))
+            .filter((message): message is SupportThread => message !== null)
+        : [];
       setSupportReplies(replies);
+      setSupportThreads(buildSupportThreads(messages, replies));
       if (showFeedback) {
         setSupportFeedback(
           language === 'th'
-            ? replies.length > 0 ? `เจอคำตอบ ${replies.length} รายการ` : copy.settings.contactNoReplies
-            : replies.length > 0 ? `${replies.length} replies found.` : copy.settings.contactNoReplies,
+            ? messages.length > 0 || replies.length > 0 ? `เจอห้องแชท ${Math.max(messages.length, replies.length)} รายการ` : copy.settings.contactNoReplies
+            : messages.length > 0 || replies.length > 0 ? `${Math.max(messages.length, replies.length)} chat threads found.` : copy.settings.contactNoReplies,
         );
       }
     } catch {
@@ -4295,7 +4826,18 @@ export default function VelaApp() {
       });
 
       if (!response.ok) throw new Error('support_failed');
+      const payload = (await response.json().catch(() => ({}))) as { message?: unknown };
+      const sentThread = normalizeSupportThread(payload.message) ?? {
+        id: `local-${Date.now()}`,
+        category: supportCategory,
+        message,
+        status: 'open' as const,
+        createdAt: new Date().toISOString(),
+        replies: [],
+      };
+      setSupportThreads((current) => buildSupportThreads([sentThread, ...current], supportReplies));
       setSupportMessage('');
+      setSupportChatOpen(true);
       setSupportFeedback(copy.settings.contactSent);
       void refreshSupportReplies(false);
       showReminderToast(
@@ -5142,8 +5684,20 @@ export default function VelaApp() {
         {/* Header */}
         <div className="header">
           <div>
-            <div className="greeting">{copy.home.greeting}, <span style={{ color: 'var(--orn)', fontWeight: 700 }}>Lv.<span>{L}</span></span></div>
-            <div className="user-name">{profileName} <span style={{ fontSize: '0.9rem', fontWeight: 500, color: 'var(--text-g)' }}>{rankTitle}</span></div>
+            <div className="greeting">
+              {copy.home.greeting},{' '}
+              <button type="button" className="level-pill-button" onClick={() => setRankSheetOpen(true)}>
+                Lv.<span>{L}</span>
+              </button>
+            </div>
+            <div className="user-name">
+              {profileName}{' '}
+              <span style={{ fontSize: '0.9rem', fontWeight: 500, color: 'var(--text-g)' }}>{rankTitle}</span>
+              <button type="button" className="rank-mini-button" onClick={() => setRankSheetOpen(true)} style={{ color: playerRank.accent, borderColor: `${playerRank.accent}55` }}>
+                <RankEmblem rank={playerRank} size={20} />
+                <span>{playerRank.label}</span>
+              </button>
+            </div>
           </div>
           <div className="home-header-actions">
             <button
@@ -5182,7 +5736,7 @@ export default function VelaApp() {
 
         {/* Calendar Strip */}
         <div className="calendar-strip">
-          {calStripDays.map(({ dStr, dayName, dateNum, calories }) => (
+          {calStripDays.map(({ dStr, dayName, dateNum, netCalories, hasEnergy }) => (
             <div
               key={dStr}
               className={`cal-day${dStr === currentDate ? ' active' : ''}`}
@@ -5190,18 +5744,18 @@ export default function VelaApp() {
             >
               <span>{dayName}</span>
               <strong>{dateNum}</strong>
-              <em className={`cal-kcal${calories > 0 ? ' on' : ''}`}>
-                {calories > 0 ? `${calories.toLocaleString()}kcal` : '—'}
+              <em className={`cal-kcal${hasEnergy ? ' on' : ''}${hasEnergy ? netCalories >= 0 ? ' good' : ' bad' : ''}`}>
+                {hasEnergy ? `${Math.abs(netCalories).toLocaleString()}kcal` : '—'}
               </em>
             </div>
           ))}
         </div>
 
         <div className="home-kcal-summary" aria-label={language === 'th' ? 'สรุปแคลอรีวันนี้' : 'Daily calorie summary'}>
-          <div className="home-kcal-card used">
-            <span>{copy.home.caloriesUsedToday}</span>
-            <strong>{selectedUsedCaloriesLabel}</strong>
-            <small>{selectedUsedCaloriesHelper}</small>
+          <div className="home-kcal-card exercise">
+            <span>{copy.home.caloriesExercise}</span>
+            <strong>{selectedExerciseCaloriesLabel}</strong>
+            <small>{language === 'th' ? 'จากเดิน + ออกกำลัง' : 'Steps + workouts'}</small>
           </div>
           <div className="home-kcal-card eaten">
             <span>{copy.home.caloriesIn}</span>
@@ -5211,7 +5765,7 @@ export default function VelaApp() {
           <div className={`home-kcal-card remaining${selectedCaloriesRemaining >= 0 ? ' calm' : ' hot'}`}>
             <span>{copy.home.caloriesRemaining}</span>
             <strong>{selectedCaloriesRemainingLabel}</strong>
-            <small>{copy.home.dailyCalorieTarget} {selectedEnergy.targetCalories.toLocaleString()} kcal</small>
+            <small>{selectedRemainingTdeeHelper}</small>
           </div>
         </div>
 
@@ -5348,6 +5902,23 @@ export default function VelaApp() {
           <div className={`m-card${isFitnessMetricLocked('steps') ? ' health-locked' : ''}`}>
             <div className="mc-title-row">
               <h3 className="mc-title">{metricLabels.steps}</h3>
+              <button
+                type="button"
+                onClick={() => setStepRecordOpen(true)}
+                style={{
+                  border: '1px solid rgba(0,194,255,0.22)',
+                  background: 'rgba(0,194,255,0.08)',
+                  color: '#7DD3FC',
+                  borderRadius: 999,
+                  padding: '5px 8px',
+                  fontSize: '0.68rem',
+                  fontWeight: 900,
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {language === 'th' ? 'สถิติ' : 'Record'}
+              </button>
               {isFitnessMetricLocked('steps') && <span className="health-lock-chip">{fitnessLockedMetricLabel}</span>}
             </div>
             <div className="mc-icon-row" style={{ color: '#00C2FF' }}>
@@ -5364,6 +5935,17 @@ export default function VelaApp() {
               />
             </div>
             <p className="mc-sub">{copy.home.goal} {goals.steps.toLocaleString()} {metricUnits.steps}</p>
+            <p className="mc-sub" style={{ color: selectedStepRecordBonus ? '#FFB347' : 'var(--text-g)', marginTop: 4 }}>
+              {selectedStepRecordBonus
+                ? language === 'th'
+                  ? `ทำลายสถิติ +${selectedStepRecordBonus.bonusExp} EXP`
+                  : `New record +${selectedStepRecordBonus.bonusExp} EXP`
+                : selectedBestBefore.steps > 0
+                ? language === 'th'
+                  ? `สถิติเดิม ${selectedBestBefore.steps.toLocaleString()} ก้าว`
+                  : `Best ${selectedBestBefore.steps.toLocaleString()} steps`
+                : language === 'th' ? 'เริ่มสร้างสถิติก้าวแรก' : 'Start your first step record'}
+            </p>
             <div className="mc-bar-bg" style={{ marginTop: 12 }}>
               <div className="mc-bar-fill" style={{ background: '#00C2FF', width: `${Math.min(100, (D.steps / goals.steps) * 100)}%` }}/>
             </div>
@@ -5561,19 +6143,19 @@ export default function VelaApp() {
 
           <div className="energy-grid">
             <div>
+              <span>{copy.home.caloriesExercise}</span>
+              <strong>{selectedEnergy.activeEnergyKcal.toLocaleString()}</strong>
+              <small>kcal</small>
+            </div>
+            <div>
               <span>{copy.home.caloriesIn}</span>
               <strong>{selectedEnergy.caloriesIn.toLocaleString()}</strong>
               <small>kcal</small>
             </div>
             <div>
-              <span>{copy.home.dailyCalorieTarget}</span>
-              <strong>{selectedEnergy.targetCalories.toLocaleString()}</strong>
-              <small>kcal</small>
-            </div>
-            <div>
-              <span>{copy.home.protein}</span>
-              <strong>{selectedFoodTotals.protein.toLocaleString()}</strong>
-              <small>{copy.home.grams}</small>
+              <span>{copy.home.caloriesRemaining}</span>
+              <strong>{Math.abs(selectedCaloriesRemaining).toLocaleString()}</strong>
+              <small>{selectedRemainingTdeeHelper}</small>
             </div>
           </div>
 
@@ -5734,27 +6316,49 @@ export default function VelaApp() {
       <div className="scroll-area tab-view padded-tab" id="view-rank" style={{ display: activeTab === 'rank' ? 'block' : 'none' }}>
         <h2 style={{ fontSize: '1.8rem', fontWeight: 800, marginBottom: 20, textTransform: 'uppercase' }}>{copy.score.title}</h2>
 
-        <div className="rank-card">
-          <div className="rc-badge">
-            <span>Lv.</span>
-            <strong>{L}</strong>
+        <button
+          type="button"
+          className="score-hero-card"
+          onClick={() => setRankSheetOpen(true)}
+          style={{
+            '--rank-glow': playerRank.accent,
+            '--rank-glow-soft': `${playerRank.accent}38`,
+          } as CSSProperties}
+        >
+          <div className="score-hero-top">
+            <div className="score-hero-emblem">
+              <RankEmblem rank={playerRank} size={72} />
+            </div>
+            <div className="score-hero-info">
+              <div className="score-hero-level">Lv. {L}</div>
+              <div className="score-hero-rank" style={{ color: playerRank.accent }}>{playerRank.label}</div>
+              <div className="score-hero-title">{rankTitle}</div>
+            </div>
           </div>
-          <div className="rc-info">
-            <h3 style={{ fontSize: '1.4rem', marginBottom: 4, color: 'var(--orn)' }}>{rankTitle}</h3>
-            <p style={{ color: 'var(--text-g)', fontSize: '0.85rem' }}>{copy.home.monthExp}: <strong style={{ color: '#FFF' }}>{T.toLocaleString()}</strong></p>
-            <p style={{ color: 'var(--text-g)', fontSize: '0.78rem', marginTop: 4 }}>{copy.home.pendingExp}: <strong style={{ color: '#FFB347' }}>+{todayPendingExp.toLocaleString()} EXP</strong> · {copy.home.finalExpHelper}</p>
+          <div className="score-hero-stats">
+            <div className="score-hero-stat">
+              <span>{copy.home.monthExp}</span>
+              <strong>{T.toLocaleString()}</strong>
+            </div>
+            <div className="score-hero-divider" />
+            <div className="score-hero-stat">
+              <span>{copy.home.pendingExp}</span>
+              <strong style={{ color: '#FFB347' }}>+{todayPendingExp.toLocaleString()}</strong>
+            </div>
+            <div className="score-hero-divider" />
+            <div className="score-hero-stat">
+              <span>{copy.score.progressTo} Lv.{L + 1}</span>
+              <strong>{expNeed} EXP</strong>
+            </div>
           </div>
-        </div>
+          <div className="score-hero-bar">
+            <div className="score-hero-bar-fill" style={{ width: `${rankPct}%`, background: playerRank.accent }} />
+          </div>
+          <div className="score-hero-hint">{copy.home.finalExpHelper}</div>
+        </button>
 
-        <div style={{ background: 'var(--bg-card)', borderRadius: 'var(--rad-md)', padding: 20, border: '1px solid rgba(255,255,255,0.03)', marginBottom: 20 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem', marginBottom: 10 }}>
-            <span style={{ color: 'var(--text-m)' }}>{copy.score.progressTo} Lv. {L + 1}</span>
-            <strong style={{ color: 'var(--orn)' }}>{expNeed} EXP</strong>
-          </div>
-          <div className="mc-bar-bg" style={{ height: 10, borderRadius: 5 }}>
-            <div className="mc-bar-fill" style={{ background: 'var(--orn)', width: `${rankPct}%`, borderRadius: 5 }}/>
-          </div>
-        </div>
+        {serverLeaderboardSection}
+        {leaderboardSection}
 
         <div className="summary-grid">
           <div className="summary-box">
@@ -5772,43 +6376,6 @@ export default function VelaApp() {
             <span className="sb-val">{completionRate}%</span>
             <span className="sb-unit">{copy.score.strongDays}</span>
           </div>
-        </div>
-
-        {/* Leaderboard */}
-        <h3 style={{ fontSize: '1.1rem', fontWeight: 700, marginBottom: 12, color: '#FFF', marginTop: 24 }}>{copy.score.friends}</h3>
-        <div style={{ background: 'var(--bg-card)', borderRadius: 'var(--rad-lg)', overflow: 'hidden', border: '1px solid rgba(255,255,255,0.04)' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: '32px 1fr 64px 64px', gap: 8, padding: '10px 16px', background: 'rgba(255,255,255,0.04)', fontSize: '0.65rem', color: 'var(--text-g)', textTransform: 'uppercase', fontWeight: 700 }}>
-            <span>#</span><span>{copy.score.player}</span><span style={{ textAlign: 'center' }}>Lv.</span><span style={{ textAlign: 'right' }}>EXP</span>
-          </div>
-          {lbEntries.map((e, i) => (
-            <div key={e.code} style={{ display: 'grid', gridTemplateColumns: '32px 1fr 64px 64px', gap: 8, padding: '12px 16px', background: e.isMe ? 'rgba(255,107,0,0.1)' : 'transparent', borderLeft: e.isMe ? '3px solid var(--orn)' : '3px solid transparent', alignItems: 'center', borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
-              <span style={{ fontSize: i < 3 ? '0.85rem' : '0.8rem', textAlign: 'center', color: 'var(--text-g)', fontWeight: 800 }}>{rankLabels[i] || `${i + 1}`}</span>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, overflow: 'hidden' }}>
-                {e.profilePhoto ? (
-                  <img
-                    src={e.profilePhoto.dataUrl}
-                    alt={e.name}
-                    style={{ width: 30, height: 30, borderRadius: '50%', objectFit: 'cover', flexShrink: 0, border: e.isMe ? '2px solid var(--orn)' : '1px solid rgba(255,255,255,0.16)' }}
-                  />
-                ) : (
-                  <div style={{ width: 28, height: 28, flexShrink: 0 }}>
-                    <svg viewBox="0 0 100 100" style={{ width: '100%', height: '100%' }}>
-                      <path d={HEART_PATH} fill={e.isMe ? '#FF6B00' : 'rgba(255,107,0,0.82)'}/>
-                      <g dangerouslySetInnerHTML={{ __html: FACES[e.mood] || FACES.happy }}/>
-                    </svg>
-                  </div>
-                )}
-                <span style={{ color: e.isMe ? 'var(--orn)' : '#FFF', fontWeight: e.isMe ? 800 : 600, fontSize: '0.85rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{e.name}</span>
-              </div>
-              <span style={{ textAlign: 'center', color: 'var(--orn)', fontSize: '0.85rem', fontWeight: 700 }}>Lv.{e.level}</span>
-              <span style={{ textAlign: 'right', color: 'var(--text-m)', fontSize: '0.8rem' }}>{e.exp.toLocaleString()}</span>
-            </div>
-          ))}
-          {lbEntries.length === 1 && (
-            <div style={{ textAlign: 'center', padding: 20, color: 'var(--text-g)', fontSize: '0.8rem' }}>
-              {copy.score.noFriends}
-            </div>
-          )}
         </div>
 
         {/* Today's Goals */}
@@ -5924,7 +6491,10 @@ export default function VelaApp() {
               const dayData = history[dateStr];
               const score = dayData ? calcTotal(dayData, goals) : 0;
               const mood = dayData ? getPetMood(dayData.mood) : 'none';
-              const calories = dayData ? getEnergySummary(normalizeEntry(dayData), energyProfile, goals).caloriesIn : 0;
+              const dayEntry = normalizeEntry(dayData);
+              const dayEnergy = getEnergySummary(dayEntry, energyProfile, goals);
+              const hasDayEnergy = hasEntryContent(dayEntry);
+              const netCalories = dayEnergy.tdee - dayEnergy.caloriesIn;
               const isToday = dateStr === REAL_TODAY;
               return (
                 <div
@@ -5936,9 +6506,16 @@ export default function VelaApp() {
                   }}
                 >
                   <span className="fc-num">{d}</span>
-                  <span className={`fc-kcal${calories > 0 ? ' on' : ''}`}>
-                    {calories > 0 ? `${calories.toLocaleString()}kcal` : ''}
-                  </span>
+                      <span
+                        className={`fc-kcal${hasDayEnergy ? ' on' : ''}${hasDayEnergy ? netCalories >= 0 ? ' good' : ' bad' : ''}`}
+                        title={hasDayEnergy
+                          ? language === 'th'
+                            ? `${netCalories >= 0 ? 'เหลือ' : 'เกิน'} ${Math.abs(netCalories).toLocaleString()} kcal`
+                            : `${Math.abs(netCalories).toLocaleString()} kcal ${netCalories >= 0 ? 'remaining' : 'over'}`
+                          : language === 'th' ? 'ยังไม่มีข้อมูลแคลอรี' : 'No calorie data yet'}
+                      >
+                        {hasDayEnergy ? `${Math.abs(netCalories).toLocaleString()}kcal` : '—'}
+                      </span>
                   <span className="fc-heart" dangerouslySetInnerHTML={{ __html: heartSVGForCalendar(mood, score) }} />
                 </div>
               );
@@ -6922,27 +7499,30 @@ export default function VelaApp() {
               <button type="button" className="cloud-secondary-action" onClick={() => void refreshSupportReplies(true)} disabled={supportBusy}>
                 {copy.settings.contactRefreshReplies}
               </button>
+              <button type="button" className="cloud-secondary-action" onClick={() => setSupportChatOpen(true)}>
+                {language === 'th' ? `เปิดห้องแชท (${supportThreads.length})` : `Open chat (${supportThreads.length})`}
+              </button>
             </div>
             <div className="support-reply-list">
-              <div className="support-reply-title">{copy.settings.contactReplies}</div>
-              {supportReplies.length === 0 ? (
-                <div className="support-reply-empty">{copy.settings.contactNoReplies}</div>
-              ) : (
-                supportReplies.slice(0, 5).map((reply) => (
-                  <div key={reply.id} className="support-reply-card">
-                    <strong>{copy.settings.contactReplyFrom}</strong>
-                    <span>{reply.reply}</span>
-                    <small>
-                      {new Date(reply.createdAt).toLocaleString(language === 'th' ? 'th-TH' : 'en-US', {
-                        day: 'numeric',
-                        month: 'short',
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}
-                    </small>
-                  </div>
-                ))
-              )}
+              <div className="support-reply-title">{language === 'th' ? 'ห้องแชทแอดมิน' : 'Admin chat room'}</div>
+              <button
+                type="button"
+                className="support-chat-preview"
+                onClick={() => setSupportChatOpen(true)}
+              >
+                <strong>
+                  {supportThreads.length > 0
+                    ? language === 'th' ? 'มีประวัติการติดต่อแล้ว' : 'Support history is ready'
+                    : language === 'th' ? 'ยังไม่มีห้องแชท' : 'No chat rooms yet'}
+                </strong>
+                <span>
+                  {supportThreads.length > 0
+                    ? language === 'th'
+                      ? `${supportThreads.length} ห้อง · คำตอบแอดมิน ${supportReplies.length} ข้อความ`
+                      : `${supportThreads.length} rooms · ${supportReplies.length} admin replies`
+                    : copy.settings.contactNoReplies}
+                </span>
+              </button>
             </div>
             <div className="settings-foot" style={{ color: supportMsgIsError ? 'var(--orn)' : supportMsg ? '#4ade80' : 'var(--text-g)' }}>
               {supportMsg || (language === 'th' ? `รหัสผู้ใช้: ${myCode}` : `User code: ${myCode}`)}
@@ -7017,17 +7597,7 @@ export default function VelaApp() {
                       style={{ width: 48, height: 48, borderRadius: '50%', objectFit: 'cover', flexShrink: 0, border: '2px solid rgba(255,107,0,0.72)', boxShadow: '0 0 18px rgba(255,107,0,0.24)' }}
                     />
                   ) : (
-                    <div style={{ width: 46, height: 46, flexShrink: 0 }}>
-                      <svg viewBox="0 0 100 100" style={{ width: '100%', height: '100%', overflow: 'visible' }}>
-                        <defs>
-                          <filter id={`fglow${i}`} x="-50%" y="-50%" width="200%" height="200%">
-                            <feDropShadow dx="0" dy="0" stdDeviation="5" floodColor="#FF5722" floodOpacity="0.7"/>
-                          </filter>
-                        </defs>
-                        <path d={HEART_PATH} fill="#FF6B00" filter={`url(#fglow${i})`}/>
-                        <g dangerouslySetInnerHTML={{ __html: FACES[f.mood] || FACES.happy }}/>
-                      </svg>
-                    </div>
+                    <DefaultPersonAvatar size={48} />
                   )}
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ fontWeight: 700, color: '#FFF', fontSize: '0.9rem', display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -7123,6 +7693,283 @@ export default function VelaApp() {
         </CollapsibleSettingsCard>
 
       </div>
+
+      {rankSheetOpen && (
+        <div className="sheet-backdrop" onClick={() => setRankSheetOpen(false)}>
+          <div
+            className="sheet-card rank-detail-sheet"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="sheet-header">
+              <div>
+                <div className="mc-title" style={{ marginBottom: 2 }}>
+                  {language === 'th' ? 'รายละเอียดแรงค์' : 'Rank Details'}
+                </div>
+                <div className="mc-sub" style={{ marginTop: 0 }}>
+                  {language === 'th'
+                    ? `มีทั้งหมด ${PLAYER_RANK_TIERS.length} แรงค์ อัปตามเลเวลผู้เล่น`
+                    : `${PLAYER_RANK_TIERS.length} ranks based on player level.`}
+                </div>
+              </div>
+              <button className="sheet-close" type="button" onClick={() => setRankSheetOpen(false)}>
+                {copy.home.done}
+              </button>
+            </div>
+
+            <div className="rank-detail-hero">
+              <RankEmblem rank={playerRank} size={82} />
+              <div>
+                <span>{language === 'th' ? 'แรงค์ปัจจุบัน' : 'Current rank'}</span>
+                <strong>{playerRank.label}</strong>
+                <p>
+                  Lv.{L} · {T.toLocaleString()} EXP
+                  {playerRank.next
+                    ? language === 'th'
+                      ? ` · แรงค์ถัดไป Lv.${playerRank.next.minLevel}`
+                      : ` · next at Lv.${playerRank.next.minLevel}`
+                    : language === 'th'
+                      ? ' · แรงค์สูงสุดแล้ว'
+                      : ' · max rank'}
+                </p>
+              </div>
+            </div>
+
+            <div className="rank-detail-progress">
+              <div>
+                <span>{copy.score.progressTo} Lv. {L + 1}</span>
+                <strong>{expNeed} EXP</strong>
+              </div>
+              <div className="mc-bar-bg">
+                <div className="mc-bar-fill" style={{ width: `${rankPct}%` }} />
+              </div>
+            </div>
+
+            <div className="rank-tier-list">
+              {PLAYER_RANK_TIERS.map((tier) => {
+                const tierRank = getPlayerRankTierDisplay(tier, language);
+                const unlocked = L >= tier.minLevel;
+                const active = playerRank.id === tier.id;
+                return (
+                  <div key={tier.id} className={`rank-tier-row${active ? ' active' : ''}${unlocked ? ' unlocked' : ''}`}>
+                    <RankEmblem rank={tierRank} size={42} />
+                    <div>
+                      <strong>{tierRank.label}</strong>
+                      <span>
+                        {language === 'th'
+                          ? `ปลดล็อกที่ Lv.${tier.minLevel}`
+                          : `Unlocks at Lv.${tier.minLevel}`}
+                      </span>
+                    </div>
+                    <em>{unlocked ? (language === 'th' ? 'ได้แล้ว' : 'Unlocked') : `Lv.${tier.minLevel}`}</em>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {leaderboardSheet && (
+        <div className="sheet-backdrop" onClick={() => setLeaderboardSheet(null)}>
+          <div
+            className="sheet-card leaderboard-sheet"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="sheet-header">
+              <div>
+                <div className="mc-title" style={{ marginBottom: 2 }}>
+                  {leaderboardSheet === 'server'
+                    ? language === 'th' ? 'อันดับทั้งเซิร์ฟ' : 'Server Leaderboard'
+                    : copy.score.friends}
+                </div>
+                <div className="mc-sub" style={{ marginTop: 0 }}>
+                  {leaderboardSheet === 'server'
+                    ? language === 'th' ? 'แสดง 50 อันดับแรกของผู้เล่นที่ซิงก์ออนไลน์' : 'Top 50 synced players.'
+                    : language === 'th' ? 'อันดับเพื่อนทั้งหมดที่เพิ่มไว้' : 'All friends you added.'}
+                </div>
+              </div>
+              <button className="sheet-close" type="button" onClick={() => setLeaderboardSheet(null)}>
+                {copy.home.done}
+              </button>
+            </div>
+            <div className="leaderboard-sheet-list">
+              {renderLeaderboardRows(
+                leaderboardSheet === 'server' ? serverEntries : lbEntries,
+                leaderboardSheet === 'server'
+                  ? serverLeaderboardBusy
+                    ? language === 'th' ? 'กำลังโหลดอันดับ...' : 'Loading leaderboard...'
+                    : language === 'th' ? 'ซิงก์ออนไลน์เพื่อขึ้นอันดับทั้งเซิร์ฟ' : 'Sync online to join the server leaderboard.'
+                  : copy.score.noFriends,
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {supportChatOpen && (
+        <div className="sheet-backdrop" onClick={() => setSupportChatOpen(false)}>
+          <div
+            className="sheet-card support-chat-sheet"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="sheet-header">
+              <div>
+                <div className="mc-title" style={{ marginBottom: 2 }}>
+                  {language === 'th' ? 'ห้องแชทแอดมิน' : 'Admin Chat'}
+                </div>
+                <div className="mc-sub" style={{ marginTop: 0 }}>
+                  {language === 'th' ? `รหัสผู้ใช้ ${myCode}` : `User code ${myCode}`}
+                </div>
+              </div>
+              <button className="sheet-close" type="button" onClick={() => setSupportChatOpen(false)}>
+                {copy.home.done}
+              </button>
+            </div>
+
+            <div className="support-chat-list">
+              {supportThreads.length === 0 ? (
+                <div className="support-reply-empty" style={{ margin: '0 20px 20px' }}>
+                  {language === 'th'
+                    ? 'ส่งข้อความหาแอดมินก่อน แล้วห้องแชทจะขึ้นตรงนี้'
+                    : 'Send a message first, then the chat room will show here.'}
+                </div>
+              ) : (
+                supportThreads.map((thread) => (
+                  <div key={thread.id} className="support-thread-card">
+                    <div className="support-thread-head">
+                      <span>{copy.settings.contactCategories[thread.category]}</span>
+                      <small>
+                        {new Date(thread.createdAt).toLocaleString(language === 'th' ? 'th-TH' : 'en-US', {
+                          day: 'numeric',
+                          month: 'short',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </small>
+                    </div>
+                    {thread.message ? (
+                      <div className="support-bubble user">
+                        <strong>{language === 'th' ? 'คุณ' : 'You'}</strong>
+                        <span>{thread.message}</span>
+                      </div>
+                    ) : null}
+                    {thread.replies.length === 0 ? (
+                      <div className="support-bubble waiting">
+                        {language === 'th' ? 'รอแอดมินตอบกลับ' : 'Waiting for an admin reply.'}
+                      </div>
+                    ) : (
+                      thread.replies.map((reply) => (
+                        <div key={reply.id} className="support-bubble admin">
+                          <strong>{copy.settings.contactReplyFrom} {reply.adminName}</strong>
+                          <span>{reply.reply}</span>
+                          <small>
+                            {new Date(reply.createdAt).toLocaleString(language === 'th' ? 'th-TH' : 'en-US', {
+                              day: 'numeric',
+                              month: 'short',
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
+                          </small>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {stepRecordOpen && (
+        <div className="sheet-backdrop" onClick={() => setStepRecordOpen(false)}>
+          <div
+            className="sheet-card"
+            style={{ maxWidth: 440, padding: 24 }}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="sheet-header">
+              <div>
+                <div className="mc-title" style={{ marginBottom: 2 }}>
+                  {language === 'th' ? 'สถิติก้าวเดิน' : 'Step Records'}
+                </div>
+                <div className="mc-sub" style={{ marginTop: 0 }}>
+                  {language === 'th'
+                    ? 'ทำลายสถิติก้าวของตัวเองเพื่อรับ EXP เพิ่ม'
+                    : 'Break your own step best to earn bonus EXP.'}
+                </div>
+              </div>
+              <button className="sheet-close" type="button" onClick={() => setStepRecordOpen(false)}>
+                {copy.home.done}
+              </button>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, padding: '0 20px 16px' }}>
+              <div className="weekly-review-stat">
+                <span>{language === 'th' ? 'วันนี้' : 'Today'}</span>
+                <strong>{D.steps.toLocaleString()}</strong>
+                <small>{metricUnits.steps}</small>
+              </div>
+              <div className="weekly-review-stat">
+                <span>{language === 'th' ? 'สถิติเดิม' : 'Best before'}</span>
+                <strong>{selectedBestBefore.steps.toLocaleString()}</strong>
+                <small>{selectedBestBefore.dateKey ? formatAppShortDateLabel(selectedBestBefore.dateKey, language) : '-'}</small>
+              </div>
+            </div>
+
+            <div style={{
+              margin: '0 20px 16px',
+              border: `1px solid ${selectedStepRecordBonus ? 'rgba(255,179,71,0.28)' : 'rgba(255,255,255,0.08)'}`,
+              background: selectedStepRecordBonus ? 'rgba(255,179,71,0.1)' : 'rgba(255,255,255,0.04)',
+              borderRadius: 16,
+              padding: 16,
+            }}>
+              <div style={{ color: selectedStepRecordBonus ? '#FFB347' : '#fff', fontWeight: 950, marginBottom: 6 }}>
+                {selectedStepRecordBonus
+                  ? language === 'th' ? 'ทำลายสถิติแล้ว' : 'Record broken'
+                  : stepsUntilRecord > 0
+                  ? language === 'th' ? 'อีกนิดเดียวก็ทำลายสถิติ' : 'A little more to break it'
+                  : language === 'th' ? 'พร้อมสร้างสถิติใหม่' : 'Ready for a new record'}
+              </div>
+              <div style={{ color: 'var(--text-g)', fontSize: '0.86rem', lineHeight: 1.55 }}>
+                {selectedStepRecordBonus
+                  ? language === 'th'
+                    ? `วันนี้ได้โบนัส ${selectedStepRecordBonus.bonusExp} EXP จาก ${selectedStepRecordBonus.previousBest.toLocaleString()} เป็น ${selectedStepRecordBonus.newBest.toLocaleString()} ก้าว`
+                    : `Bonus ${selectedStepRecordBonus.bonusExp} EXP for improving from ${selectedStepRecordBonus.previousBest.toLocaleString()} to ${selectedStepRecordBonus.newBest.toLocaleString()} steps.`
+                  : selectedBestBefore.steps > 0
+                  ? language === 'th'
+                    ? `เดินอีก ${stepsUntilRecord.toLocaleString()} ก้าวเพื่อทำลายสถิติเดิม และรับ EXP เพิ่มตอนจบวัน`
+                    : `Walk ${stepsUntilRecord.toLocaleString()} more steps to beat your record and earn bonus EXP at day end.`
+                  : language === 'th'
+                    ? 'วันนี้จะเป็นฐานสถิติแรก หลังจากนี้ถ้าทำได้มากกว่าเดิมจะได้โบนัส'
+                    : 'Today starts your baseline; future improvements earn a bonus.'}
+              </div>
+            </div>
+
+            <div style={{ padding: '0 20px' }}>
+              <div style={{ color: '#FFB347', fontWeight: 900, fontSize: '0.8rem', marginBottom: 8 }}>
+                {language === 'th' ? 'โบนัสล่าสุด' : 'Recent bonuses'}
+              </div>
+              <div style={{ display: 'grid', gap: 8 }}>
+                {Object.values(performanceRecords.stepBonuses)
+                  .sort((a, b) => b.dateKey.localeCompare(a.dateKey))
+                  .slice(0, 4)
+                  .map((bonus) => (
+                    <div key={bonus.dateKey} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, padding: '10px 12px', background: 'rgba(255,255,255,0.04)', borderRadius: 12 }}>
+                      <span style={{ color: '#fff', fontSize: '0.8rem', fontWeight: 800 }}>{formatAppShortDateLabel(bonus.dateKey, language)}</span>
+                      <span style={{ color: '#FFB347', fontSize: '0.8rem', fontWeight: 900 }}>+{bonus.bonusExp} EXP</span>
+                    </div>
+                  ))}
+                {Object.keys(performanceRecords.stepBonuses).length === 0 && (
+                  <div style={{ color: 'var(--text-g)', fontSize: '0.82rem', padding: 12, background: 'rgba(255,255,255,0.04)', borderRadius: 12 }}>
+                    {language === 'th' ? 'ยังไม่มีโบนัสสถิติ' : 'No record bonuses yet.'}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {dailyExpSummary && (
         <div

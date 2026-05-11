@@ -1,4 +1,4 @@
-import type { AppPreferences, EnergyProfile, FoodFavorite, Goals, HealthEntry, HealthSyncState, MoodId, ReminderSettings, SubscriptionState, TabId } from "@/types/health";
+import type { AppPreferences, EnergyProfile, FoodFavorite, Goals, HealthEntry, HealthSyncState, MoodId, PerformanceRecords, ReminderSettings, SubscriptionState, TabId } from "@/types/health";
 
 export const STORAGE_KEY = "vela_app_state_v2";
 export const LEGACY_HISTORY_KEY = "vela_history";
@@ -6,7 +6,7 @@ export const LEGACY_FRIENDS_KEY = "vela_friends";
 export const LEGACY_PLAYER_CODE_KEY = "vela_player_code";
 export const REMINDER_LOG_KEY = "vela_reminder_log_v1";
 export const FRIEND_CARD_REGISTRY_KEY = "vela_friend_cards_v1";
-export const APP_VERSION = 8;
+export const APP_VERSION = 9;
 export const FRIEND_CARD_VERSION = 1;
 export const VELA_PREMIUM_PRODUCT_ID = "com.vela.health.premium.monthly";
 export const VELA_PREMIUM_MONTHLY_PRICE_THB = 60;
@@ -70,6 +70,12 @@ export const DEFAULT_SUBSCRIPTION: SubscriptionState = {
   lastVerifiedAt: "",
   originalTransactionId: "",
   environment: "unknown",
+};
+
+export const DEFAULT_PERFORMANCE_RECORDS: PerformanceRecords = {
+  bestSteps: 0,
+  bestStepsDate: "",
+  stepBonuses: {},
 };
 
 export const DEFAULT_ENTRY: HealthEntry = {

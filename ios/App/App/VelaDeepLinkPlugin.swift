@@ -2,7 +2,13 @@ import Capacitor
 import Foundation
 
 @objc(VelaDeepLinkPlugin)
-class VelaDeepLinkPlugin: CAPPlugin {
+class VelaDeepLinkPlugin: CAPPlugin, CAPBridgedPlugin {
+    let identifier = "VelaDeepLinkPlugin"
+    let jsName = "VelaDeepLink"
+    let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "getLaunchUrl", returnType: CAPPluginReturnPromise)
+    ]
+
     private static weak var shared: VelaDeepLinkPlugin?
     private static var latestUrl: String?
 
