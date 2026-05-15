@@ -31,8 +31,15 @@ function csv(value: string | undefined): string[] {
     .filter(Boolean);
 }
 
+function normalizeSupabaseUrl(value: string | undefined): string {
+  return (value ?? "")
+    .trim()
+    .replace(/\/+(rest|auth)\/v1\/?$/i, "")
+    .replace(/\/+$/, "");
+}
+
 export function getAdminConfig(): { config: AdminConfig | null; missing: string[] } {
-  const supabaseUrl = process.env.NEXT_PUBLIC_VELA_SUPABASE_URL?.trim().replace(/\/+$/, "") ?? "";
+  const supabaseUrl = normalizeSupabaseUrl(process.env.NEXT_PUBLIC_VELA_SUPABASE_URL);
   const serviceRoleKey = process.env.VELA_SUPABASE_SERVICE_ROLE_KEY?.trim() ?? "";
   const adminPassword = process.env.VELA_ADMIN_PASSWORD?.trim() ?? "";
   const explicitSessionSecret = process.env.VELA_ADMIN_SESSION_SECRET?.trim() ?? "";
@@ -192,7 +199,13 @@ export function getRequestIp(headers: Headers): string {
 export function getAdminRequestAccess(headers: Headers): { allowed: boolean; ip: string; reason: string } {
   const { config } = getAdminConfig();
   const ip = getRequestIp(headers);
-  if (!config || config.allowedIps.length === 0) {
+  if (!config) {
+    return { allowed: process.env.NODE_ENV !== "production", ip, reason: "Admin config is missing" };
+  }
+  if (config.allowedIps.length === 0) {
+    if (process.env.NODE_ENV === "production") {
+      return { allowed: false, ip, reason: "Admin IP allowlist is not configured" };
+    }
     return { allowed: true, ip, reason: "" };
   }
 

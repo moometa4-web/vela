@@ -36,6 +36,7 @@ public class BillingPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func purchaseMonthly(_ call: CAPPluginCall) {
         let productId = call.getString("productId") ?? defaultProductId
+        let appAccountTokenValue = call.getString("appAccountToken") ?? ""
 
         Task {
             do {
@@ -44,7 +45,12 @@ public class BillingPlugin: CAPPlugin, CAPBridgedPlugin {
                     return
                 }
 
-                let result = try await product.purchase()
+                let result: Product.PurchaseResult
+                if let appAccountToken = UUID(uuidString: appAccountTokenValue) {
+                    result = try await product.purchase(options: [.appAccountToken(appAccountToken)])
+                } else {
+                    result = try await product.purchase()
+                }
 
                 switch result {
                 case .success(let verification):

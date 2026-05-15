@@ -24,6 +24,7 @@ export type AdGatedFeature =
   | "weekly_review"        // สรุปรายสัปดาห์แบบเต็ม
   | "food_favorites"       // เมนูโปรดไม่จำกัด (free = 3 เมนู)
   | "export_backup"        // export ข้อมูลสำรอง
+  | "metric_detail"        // ดูรายละเอียดแต่ละฟังก์ชันบนหน้าแรก
   | "progress_photo_daily"  // ถ่าย/บันทึกรูปประจำวัน
   | "progress_photo_compare"; // เทียบรูปก่อน-หลัง
 
@@ -100,6 +101,7 @@ export const GATED_FEATURE_LABELS_TH: Record<AdGatedFeature, string> = {
   weekly_review: "สรุปรายสัปดาห์แบบเต็ม",
   food_favorites: "เมนูโปรดไม่จำกัด",
   export_backup: "สำรองข้อมูล",
+  metric_detail: "รายละเอียดสุขภาพ",
   progress_photo_daily: "ถ่ายรูปประจำวัน",
   progress_photo_compare: "เทียบรูปก่อน-หลัง",
 };
@@ -110,6 +112,7 @@ export const GATED_FEATURE_LABELS_EN: Record<AdGatedFeature, string> = {
   weekly_review: "Full Weekly Review",
   food_favorites: "Unlimited Favorites",
   export_backup: "Export Backup",
+  metric_detail: "Health Details",
   progress_photo_daily: "Daily Photo",
   progress_photo_compare: "Photo Compare",
 };
@@ -210,6 +213,26 @@ export const DEMO_CAMPAIGNS: AdCampaign[] = [
     gatedFeature: "food_favorites",
     placement: ["home"],
     priority: 60,
+  },
+  {
+    id: "demo-unlock-metric-detail",
+    name: "Unlock Health Details",
+    advertiser: "Vela",
+    adType: "rewarded",
+    titleTh: "ดูโฆษณาเพื่อเปิดรายละเอียดสุขภาพ",
+    titleEn: "Watch to unlock health details",
+    bodyTh: "ดูวิดีโอสั้นเพื่อเปิดรายละเอียดก้าว น้ำ การนอน ออกกำลัง และน้ำหนัก 24 ชม.",
+    bodyEn: "Watch a short video to unlock steps, water, sleep, workout, and weight details for 24h.",
+    imageUrl: "",
+    ctaLabelTh: "ปลดล็อก",
+    ctaLabelEn: "Unlock",
+    ctaUrl: "",
+    rewardType: "feature_unlock",
+    rewardValue: 1,
+    rewardDurationHours: 24,
+    gatedFeature: "metric_detail",
+    placement: ["home", "score"],
+    priority: 58,
   },
   {
     id: "demo-unlock-backup",

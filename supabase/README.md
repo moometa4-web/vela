@@ -1,7 +1,7 @@
 # Vela Supabase Backend
 
 1. Create a Supabase project.
-2. Open the SQL editor and run `supabase/schema.sql` and `supabase/ads_schema.sql`.
+2. Open the SQL editor and run `supabase/schema.sql`, `supabase/ads_schema.sql`, `supabase/security_hardening.sql`, and `supabase/apple_subscriptions.sql`.
 3. Enable email/password sign-in in Supabase Auth.
 4. In Auth -> URL Configuration, add the production web URL and the iOS callback URL to the redirect allow list:
    - `https://your-domain.com`
@@ -15,6 +15,7 @@
 NEXT_PUBLIC_VELA_SUPABASE_URL=https://your-project.supabase.co
 NEXT_PUBLIC_VELA_SUPABASE_ANON_KEY=your-publishable-or-anon-key
 NEXT_PUBLIC_VELA_AUTH_REDIRECT_URL=com.vela.health://auth/callback
+NEXT_PUBLIC_VELA_API_URL=https://your-domain.com
 ```
 
 Only the publishable/anon key belongs in the app. Never ship the Supabase secret/service-role key in the browser or iOS bundle.
@@ -51,6 +52,9 @@ VELA_ADMIN_SESSION_SECRET=long-random-secret
 VELA_ADMIN_ALLOWED_IPS=203.0.113.10,198.51.100.0/24
 VELA_ADMIN_AUDIT_SALT=another-long-random-secret
 NEXT_PUBLIC_VELA_BILLING_MODE=production
+VELA_APPLE_BUNDLE_ID=com.vela.health
+VELA_APPLE_PREMIUM_PRODUCT_ID=com.vela.health.premium.monthly
+VELA_APPLE_EXPECTED_ENVIRONMENT=Production
 ```
 
 Keep these values private. The service-role key bypasses row-level security and is used only by the server-side admin dashboard.
@@ -77,6 +81,8 @@ The current app syncs sanitized app state with local-only photos stripped out, p
 - Create an auto-renewable subscription product with product id `com.vela.health.premium.monthly`.
 - Set the subscription price to 60 THB/month.
 - Add an introductory offer: 1 month free trial for new subscribers.
-- Set App Store Server Notifications V2 to your HTTPS backend before adding server-granted entitlements.
+- Set `NEXT_PUBLIC_VELA_API_URL` to the HTTPS domain that serves `/api/billing/apple/verify`, especially for iOS static builds.
+- Run `supabase/apple_subscriptions.sql` before testing purchases; the server writes Apple verification metadata to `vela_subscriptions`.
 - Keep `NEXT_PUBLIC_VELA_BILLING_MODE=production` for release builds so local preview trials cannot unlock Premium.
-- StoreKit returns a signed transaction JWS from the iOS plugin; verify it on the server with Apple's App Store Server Library before writing authoritative entitlements.
+- StoreKit returns a signed transaction JWS from the iOS plugin. The server verifies the JWS signature/certificate chain, validates bundle/product/account, and writes authoritative entitlements.
+- App Store Server Notifications V2 are still recommended later for renewal/refund updates while the app is not opened.

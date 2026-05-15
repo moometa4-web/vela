@@ -183,6 +183,11 @@ create table if not exists public.vela_subscriptions (
   source text not null default 'server',
   original_transaction_id text not null default '',
   environment text not null default 'unknown',
+  provider text not null default 'manual',
+  apple_transaction_id text not null default '',
+  apple_original_transaction_id text not null default '',
+  apple_web_order_line_item_id text not null default '',
+  raw_verification jsonb not null default '{}'::jsonb,
   trial_ends_at timestamptz,
   current_period_ends_at timestamptz,
   last_verified_at timestamptz,
@@ -195,10 +200,23 @@ alter table public.vela_subscriptions add column if not exists entitlement text 
 alter table public.vela_subscriptions add column if not exists source text not null default 'server';
 alter table public.vela_subscriptions add column if not exists original_transaction_id text not null default '';
 alter table public.vela_subscriptions add column if not exists environment text not null default 'unknown';
+alter table public.vela_subscriptions add column if not exists provider text not null default 'manual';
+alter table public.vela_subscriptions add column if not exists apple_transaction_id text not null default '';
+alter table public.vela_subscriptions add column if not exists apple_original_transaction_id text not null default '';
+alter table public.vela_subscriptions add column if not exists apple_web_order_line_item_id text not null default '';
+alter table public.vela_subscriptions add column if not exists raw_verification jsonb not null default '{}'::jsonb;
 alter table public.vela_subscriptions add column if not exists trial_ends_at timestamptz;
 alter table public.vela_subscriptions add column if not exists current_period_ends_at timestamptz;
 alter table public.vela_subscriptions add column if not exists last_verified_at timestamptz;
 alter table public.vela_subscriptions add column if not exists updated_at timestamptz not null default now();
+create index if not exists vela_subscriptions_provider_idx
+  on public.vela_subscriptions (provider, updated_at desc);
+create index if not exists vela_subscriptions_apple_original_tx_idx
+  on public.vela_subscriptions (apple_original_transaction_id)
+  where apple_original_transaction_id <> '';
+create unique index if not exists vela_subscriptions_apple_transaction_unique
+  on public.vela_subscriptions (apple_transaction_id)
+  where apple_transaction_id <> '';
 
 create table if not exists public.vela_admin_audit_logs (
   id uuid primary key default gen_random_uuid(),

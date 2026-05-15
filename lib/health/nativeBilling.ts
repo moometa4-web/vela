@@ -13,7 +13,7 @@ export interface NativeBillingStatus extends Partial<SubscriptionState> {
 
 interface NativeBillingPlugin {
   getStatus(options?: { productId?: string }): Promise<NativeBillingStatus>;
-  purchaseMonthly(options?: { productId?: string }): Promise<NativeBillingStatus>;
+  purchaseMonthly(options?: { appAccountToken?: string; productId?: string }): Promise<NativeBillingStatus>;
   restore(options?: { productId?: string }): Promise<NativeBillingStatus>;
 }
 
@@ -86,13 +86,16 @@ export async function getNativeBillingStatus(productId = VELA_PREMIUM_PRODUCT_ID
   }
 }
 
-export async function purchaseNativeMonthly(productId = VELA_PREMIUM_PRODUCT_ID): Promise<NativeBillingStatus> {
+export async function purchaseNativeMonthly(
+  productId = VELA_PREMIUM_PRODUCT_ID,
+  appAccountToken = "",
+): Promise<NativeBillingStatus> {
   const plugin = getBillingPlugin();
   if (!isNativeBillingAvailable() || !plugin) {
     throw new Error("StoreKit billing works in the iPhone app build after App Store Connect is configured.");
   }
 
-  return plugin.purchaseMonthly({ productId });
+  return plugin.purchaseMonthly({ appAccountToken, productId });
 }
 
 export async function restoreNativePurchases(productId = VELA_PREMIUM_PRODUCT_ID): Promise<NativeBillingStatus> {

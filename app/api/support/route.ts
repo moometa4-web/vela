@@ -12,7 +12,8 @@ function supportJson(body: Record<string, unknown>, status = 200) {
     headers: {
       "Access-Control-Allow-Origin": "*",
       "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type",
+      "Access-Control-Allow-Headers": "Authorization, Content-Type",
+      "Vary": "Authorization",
     },
   });
 }
@@ -34,27 +35,68 @@ function hashIp(ip: string, salt: string): string {
   return createHash("sha256").update(`${salt}:${ip}`).digest("hex");
 }
 
+interface SupportAuthUser {
+  id: string;
+  email: string;
+}
+
+function getBearerToken(request: Request): string {
+  const value = request.headers.get("authorization") ?? "";
+  const match = /^Bearer\s+(.+)$/i.exec(value.trim());
+  return match?.[1]?.trim() ?? "";
+}
+
+async function getSupportAuthUser(request: Request): Promise<SupportAuthUser | null> {
+  const token = getBearerToken(request);
+  if (!token) return null;
+
+  const { config } = getAdminConfig();
+  if (!config) return null;
+
+  try {
+    const response = await fetch(`${config.supabaseUrl}/auth/v1/user`, {
+      headers: {
+        apikey: config.serviceRoleKey,
+        Authorization: `Bearer ${token}`,
+      },
+      cache: "no-store",
+    });
+    if (!response.ok) return null;
+
+    const payload = (await response.json()) as Record<string, unknown>;
+    const id = safeText(payload.id, 80);
+    if (!isUuid(id)) return null;
+
+    return {
+      id,
+      email: safeText(payload.email, 180).toLowerCase(),
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function OPTIONS() {
   return new Response(null, {
     status: 204,
     headers: {
       "Access-Control-Allow-Origin": "*",
       "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type",
+      "Access-Control-Allow-Headers": "Authorization, Content-Type",
+      "Vary": "Authorization",
     },
   });
 }
 
-async function readSupportReplies(payload: Record<string, unknown>) {
+async function readSupportReplies(request: Request) {
   const { config } = getAdminConfig();
   if (!config) {
     return { ok: false, status: 503, body: { ok: false, error: "support_not_configured", replies: [], messages: [] } };
   }
 
-  const playerCode = safeText(payload.playerCode, 24);
-  const email = safeText(payload.email, 180).toLowerCase();
-  if (!playerCode && !email) {
-    return { ok: false, status: 400, body: { ok: false, error: "missing_identity", replies: [], messages: [] } };
+  const authUser = await getSupportAuthUser(request);
+  if (!authUser) {
+    return { ok: false, status: 401, body: { ok: false, error: "auth_required", replies: [], messages: [] } };
   }
 
   const headers = {
@@ -64,74 +106,58 @@ async function readSupportReplies(payload: Record<string, unknown>) {
   };
   const replies: Array<{ id: string; supportId: string; reply: string; adminName: string; createdAt: string }> = [];
   const messages: Array<{ id: string; category: string; message: string; status: string; createdAt: string }> = [];
+  const encodedUserId = encodeURIComponent(authUser.id);
+  const encodedEmail = authUser.email ? encodeURIComponent(authUser.email) : "";
 
-  if (playerCode) {
-    try {
-      const response = await fetch(
-        `${config.supabaseUrl}/rest/v1/vela_support_replies?select=id,support_id,reply,admin_actor,created_at&player_code=eq.${encodeURIComponent(playerCode)}&order=created_at.desc&limit=20`,
-        { headers, cache: "no-store" },
-      );
+  try {
+    const ownerFilter = encodedEmail
+      ? `or=(target_user_id.eq.${encodedUserId},email.eq.${encodedEmail})`
+      : `target_user_id=eq.${encodedUserId}`;
+    const response = await fetch(
+      `${config.supabaseUrl}/rest/v1/vela_support_replies?select=id,support_id,reply,admin_actor,created_at&${ownerFilter}&order=created_at.desc&limit=20`,
+      { headers, cache: "no-store" },
+    );
 
-      if (response.ok) {
-        const rows = (await response.json()) as Array<Record<string, unknown>>;
-        replies.push(...rows.map((row) => ({
-          id: safeText(row.id, 120),
-          supportId: safeText(row.support_id, 120),
-          reply: safeText(row.reply, 1600),
-          adminName: safeText(row.admin_actor, 120) || "Admin",
-          createdAt: safeText(row.created_at, 80),
-        })));
-      }
-    } catch {
-      // Audit fallback below keeps replies visible before the reply table exists.
+    if (response.ok) {
+      const rows = (await response.json()) as Array<Record<string, unknown>>;
+      replies.push(...rows.map((row) => ({
+        id: safeText(row.id, 120),
+        supportId: safeText(row.support_id, 120),
+        reply: safeText(row.reply, 1600),
+        adminName: safeText(row.admin_actor, 120) || "Admin",
+        createdAt: safeText(row.created_at, 80),
+      })));
     }
-
-    try {
-      const response = await fetch(
-        `${config.supabaseUrl}/rest/v1/vela_support_messages?select=id,category,message,status,created_at&player_code=eq.${encodeURIComponent(playerCode)}&order=created_at.desc&limit=20`,
-        { headers, cache: "no-store" },
-      );
-
-      if (response.ok) {
-        const rows = (await response.json()) as Array<Record<string, unknown>>;
-        messages.push(...rows.map((row) => ({
-          id: safeText(row.id, 120),
-          category: safeText(row.category, 32) || "other",
-          message: safeText(row.message, 1200),
-          status: safeText(row.status, 32) || "open",
-          createdAt: safeText(row.created_at, 80),
-        })));
-      }
-    } catch {
-      // Audit fallback below keeps messages visible before the message table exists.
-    }
+  } catch {
+    // Audit fallback below keeps replies visible before the reply table exists.
   }
 
-  if (email) {
-    try {
-      const response = await fetch(
-        `${config.supabaseUrl}/rest/v1/vela_support_messages?select=id,category,message,status,created_at&email=eq.${encodeURIComponent(email)}&order=created_at.desc&limit=20`,
-        { headers, cache: "no-store" },
-      );
+  try {
+    const ownerFilter = encodedEmail
+      ? `or=(user_id.eq.${encodedUserId},email.eq.${encodedEmail})`
+      : `user_id=eq.${encodedUserId}`;
+    const response = await fetch(
+      `${config.supabaseUrl}/rest/v1/vela_support_messages?select=id,category,message,status,created_at&${ownerFilter}&order=created_at.desc&limit=20`,
+      { headers, cache: "no-store" },
+    );
 
-      if (response.ok) {
-        const rows = (await response.json()) as Array<Record<string, unknown>>;
-        messages.push(...rows.map((row) => ({
-          id: safeText(row.id, 120),
-          category: safeText(row.category, 32) || "other",
-          message: safeText(row.message, 1200),
-          status: safeText(row.status, 32) || "open",
-          createdAt: safeText(row.created_at, 80),
-        })));
-      }
-    } catch {
-      // Audit fallback below keeps messages visible before the message table exists.
+    if (response.ok) {
+      const rows = (await response.json()) as Array<Record<string, unknown>>;
+      messages.push(...rows.map((row) => ({
+        id: safeText(row.id, 120),
+        category: safeText(row.category, 32) || "other",
+        message: safeText(row.message, 1200),
+        status: safeText(row.status, 32) || "open",
+        createdAt: safeText(row.created_at, 80),
+      })));
     }
+  } catch {
+    // Audit fallback below keeps messages visible before the message table exists.
   }
 
   try {
     const response = await fetch(
-      `${config.supabaseUrl}/rest/v1/vela_admin_audit_logs?select=id,actor,action,metadata,created_at&action=in.(support.reply,support.message)&order=created_at.desc&limit=120`,
+      `${config.supabaseUrl}/rest/v1/vela_admin_audit_logs?select=id,actor,action,target_user_id,metadata,created_at&action=in.(support.reply,support.message)&target_user_id=eq.${encodedUserId}&order=created_at.desc&limit=120`,
       { headers, cache: "no-store" },
     );
 
@@ -142,12 +168,10 @@ async function readSupportReplies(payload: Record<string, unknown>) {
         action?: string;
         metadata?: Record<string, unknown> | null;
         created_at?: string;
+        target_user_id?: string | null;
       }>;
       const matchingRows = rows.filter((row) => {
-          const metadata = row.metadata ?? {};
-          const replyPlayerCode = safeText(metadata.player_code, 24);
-          const replyEmail = safeText(metadata.email, 180).toLowerCase();
-          return Boolean((playerCode && replyPlayerCode === playerCode) || (email && replyEmail === email));
+          return row.target_user_id === authUser.id;
         });
 
       replies.push(...matchingRows
@@ -204,7 +228,7 @@ export async function POST(request: Request) {
   }
 
   if (safeText(payload.intent, 32) === "replies") {
-    const result = await readSupportReplies(payload);
+    const result = await readSupportReplies(request);
     return supportJson(result.body, result.status);
   }
 
@@ -216,12 +240,13 @@ export async function POST(request: Request) {
     return supportJson({ ok: false, error: "message_too_short" }, 400);
   }
 
+  const authUser = await getSupportAuthUser(request);
   const rawUserId = safeText(payload.userId, 80);
-  const targetUserId = isUuid(rawUserId) ? rawUserId : null;
+  const targetUserId = authUser?.id ?? (isUuid(rawUserId) ? rawUserId : null);
   const supportMessage = {
     user_id: targetUserId,
     player_code: safeText(payload.playerCode, 24),
-    email: safeText(payload.email, 180),
+    email: authUser?.email || safeText(payload.email, 180),
     display_name: safeText(payload.displayName, 120),
     category: normalizedCategory,
     message,

@@ -99,6 +99,9 @@ public class HealthSyncPlugin: CAPPlugin, CAPBridgedPlugin {
         if let basalEnergyType = HKObjectType.quantityType(forIdentifier: .basalEnergyBurned) {
             types.insert(basalEnergyType)
         }
+        if let bodyMassType = HKObjectType.quantityType(forIdentifier: .bodyMass) {
+            types.insert(bodyMassType)
+        }
         if let sleepType = HKObjectType.categoryType(forIdentifier: .sleepAnalysis) {
             types.insert(sleepType)
         }
@@ -144,15 +147,23 @@ public class HealthSyncPlugin: CAPPlugin, CAPBridgedPlugin {
             end: end,
             mode: .sum
         )
+        async let bodyMassSummary = fetchQuantitySummary(
+            identifier: .bodyMass,
+            unit: HKUnit.gramUnit(with: .kilo),
+            start: start,
+            end: end,
+            mode: .latest
+        )
         async let workoutSummary = fetchWorkoutSummary(start: start, end: end)
         async let sleepSummary = fetchSleepSummary(start: start, end: end)
 
-        let (steps, heartRate, restingHeartRate, activeEnergy, basalEnergy, workouts, sleep) = try await (
+        let (steps, heartRate, restingHeartRate, activeEnergy, basalEnergy, bodyMass, workouts, sleep) = try await (
             stepsSummary,
             heartRateSummary,
             restingHeartRateSummary,
             activeEnergySummary,
             basalEnergySummary,
+            bodyMassSummary,
             workoutSummary,
             sleepSummary
         )
@@ -163,6 +174,7 @@ public class HealthSyncPlugin: CAPPlugin, CAPBridgedPlugin {
                 .union(restingHeartRate.sources)
                 .union(activeEnergy.sources)
                 .union(basalEnergy.sources)
+                .union(bodyMass.sources)
                 .union(workouts.sources)
                 .union(sleep.sources)
         ).sorted()
@@ -175,6 +187,7 @@ public class HealthSyncPlugin: CAPPlugin, CAPBridgedPlugin {
             "workoutMinutes": Int(workouts.total.rounded()),
             "activeEnergyKcal": Int(activeEnergy.total.rounded()),
             "basalEnergyKcal": Int(basalEnergy.total.rounded()),
+            "bodyMassKg": bodyMass.average as Any,
             "averageHeartRate": heartRate.average as Any,
             "restingHeartRate": restingHeartRate.average as Any,
             "sourceNames": sourceNames
@@ -184,6 +197,7 @@ public class HealthSyncPlugin: CAPPlugin, CAPBridgedPlugin {
     private enum QuantityMode {
         case sum
         case average
+        case latest
     }
 
     private func fetchQuantitySummary(
@@ -210,6 +224,12 @@ public class HealthSyncPlugin: CAPPlugin, CAPBridgedPlugin {
             }
             let average = values.reduce(0, +) / Double(values.count)
             return QuantitySummary(total: 0, average: Double(round(average * 10) / 10), sources: sources)
+        case .latest:
+            guard let latest = samples.sorted(by: { $0.endDate > $1.endDate }).first else {
+                return QuantitySummary(total: 0, average: nil, sources: sources)
+            }
+            let value = max(0, latest.quantity.doubleValue(for: unit))
+            return QuantitySummary(total: 0, average: Double(round(value * 10) / 10), sources: sources)
         }
     }
 

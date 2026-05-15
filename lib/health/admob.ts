@@ -54,7 +54,8 @@ export async function initializeAdMob(): Promise<void> {
 }
 
 export async function showRewardedAd(): Promise<boolean> {
-  return new Promise(async (resolve) => {
+  return new Promise((resolve) => {
+    void (async () => {
     const platform = Capacitor.getPlatform();
     // If not on a native device, simulate the ad after a short delay
     if (platform !== 'ios' && platform !== 'android') {
@@ -121,5 +122,6 @@ export async function showRewardedAd(): Promise<boolean> {
       console.error('Failed to show rewarded ad:', error);
       finish(false);
     }
+    })();
   });
 }

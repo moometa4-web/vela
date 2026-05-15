@@ -67,6 +67,7 @@ export interface HealthSyncSnapshot {
   workoutMinutes: number;
   activeEnergyKcal: number;
   basalEnergyKcal: number;
+  bodyMassKg: null | number;
   averageHeartRate: null | number;
   restingHeartRate: null | number;
   sourceNames: string[];
@@ -85,6 +86,7 @@ export interface HealthEntry {
   water: number;
   sleep: number;
   workout: number;
+  weightKg: null | number;
   meals: FoodItem[];
   health: HealthSyncSnapshot | null;
   progressPhoto: ProgressPhoto | null;

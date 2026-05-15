@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useCallback, useEffect, type CSSProperties, type ReactNode } from 'react';
+import { useState, useCallback, type CSSProperties, type ReactNode } from 'react';
 import type { AppLanguage } from '@/types/health';
 import {
   type AdCampaign,
@@ -13,9 +13,7 @@ import {
   DEMO_CAMPAIGNS,
   formatTimeRemaining,
   getAvailableCampaigns,
-  getFeatureExpiresAt,
   isFeatureUnlocked,
-  loadAdState,
   MAX_REWARDED_ADS_PER_DAY,
   GATED_FEATURE_LABELS_TH,
   GATED_FEATURE_LABELS_EN,
@@ -38,30 +36,6 @@ const CARD_BASE: CSSProperties = {
   overflow: 'hidden',
 };
 
-const AD_BADGE: CSSProperties = {
-  position: 'absolute',
-  top: 10,
-  right: 10,
-  fontSize: '0.62rem',
-  fontWeight: 900,
-  color: 'rgba(255,179,71,0.65)',
-  letterSpacing: '0.1em',
-  textTransform: 'uppercase',
-};
-
-const REWARD_ICON_STYLE: CSSProperties = {
-  display: 'inline-flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  width: 36,
-  height: 36,
-  borderRadius: '50%',
-  background: 'linear-gradient(135deg, #FF6B00, #FFB347)',
-  color: '#FFF',
-  fontSize: '1.1rem',
-  flexShrink: 0,
-};
-
 /* ═══════════════════════════════════════
    RewardedAdButton
    ═══════════════════════════════════════ */
@@ -82,11 +56,8 @@ export function RewardedAdButton({
   onRewardClaimed,
 }: RewardedAdButtonProps) {
   const [watching, setWatching] = useState(false);
-  const [progress, setProgress] = useState(0);
   const [showReward, setShowReward] = useState(false);
   const [lastReward, setLastReward] = useState<AdRewardGrant | null>(null);
-
-  if (isPremium) return null;
 
   const { allowed, reason } = canWatchRewardedAd(adState);
   const title = language === 'th' ? campaign.titleTh : campaign.titleEn;
@@ -101,14 +72,9 @@ export function RewardedAdButton({
       : GATED_FEATURE_LABELS_EN[campaign.gatedFeature])
     : null;
 
-  const rewardEmoji =
-    campaign.rewardType === 'temp_skin' ? '🎨' :
-    '🔓';
-
   const watchAdMobAd = useCallback(async () => {
     if (!allowed || watching) return;
     setWatching(true);
-    setProgress(50); // Show loading state
 
     // Call real AdMob (or simulate if on web)
     const success = await showRewardedAd();
@@ -125,8 +91,9 @@ export function RewardedAdButton({
     }
     
     setWatching(false);
-    setProgress(0);
   }, [allowed, watching, adState, campaign, onRewardClaimed]);
+
+  if (isPremium) return null;
 
   return (
     <div style={{ ...CARD_BASE, marginBottom: 14 }}>
@@ -381,43 +348,6 @@ export function AdGatedOverlay({
           </span>
         </div>
       </div>
-    </div>
-  );
-}
-
-/* ═══════════════════════════════════════
-   ExpiryBadge — แสดงเวลาเหลือ
-   ═══════════════════════════════════════ */
-
-function ExpiryBadge({ expiresAt, language }: { expiresAt: string; language: AppLanguage }) {
-  const [timeLeft, setTimeLeft] = useState(() => formatTimeRemaining(expiresAt));
-
-  useEffect(() => {
-    const timer = setInterval(() => {
-      setTimeLeft(formatTimeRemaining(expiresAt));
-    }, 60_000);
-    return () => clearInterval(timer);
-  }, [expiresAt]);
-
-  return (
-    <div style={{
-      position: 'absolute',
-      top: -12,
-      left: '50%',
-      transform: 'translateX(-50%)',
-      zIndex: 5,
-      display: 'inline-flex',
-      alignItems: 'center',
-      gap: 4,
-      padding: '4px 10px',
-      borderRadius: 999,
-      background: 'rgba(255,107,0,0.14)',
-      border: '1px solid rgba(255,107,0,0.2)',
-      color: '#FFB347',
-      fontSize: '0.65rem',
-      fontWeight: 850,
-    }}>
-      {timeLeft}
     </div>
   );
 }

@@ -10,7 +10,7 @@
  */
 
 import type { AppState, HealthEntry, PublicFriendCard, FriendProfile, FriendMoodId } from "@/types/health";
-import { FRIEND_CARD_VERSION } from "@/lib/health/constants";
+import { DEFAULT_SUBSCRIPTION, FRIEND_CARD_VERSION } from "@/lib/health/constants";
 import {
   isSupabaseConfigured,
   restRequest,
@@ -59,6 +59,28 @@ function mapCardRowToFriend(row: DbPublicCard): FriendProfile {
   };
 }
 
+function buildCloudSafeState(state: AppState): AppState {
+  return {
+    ...state,
+    subscription: {
+      ...DEFAULT_SUBSCRIPTION,
+    },
+    profile: {
+      ...state.profile,
+      profilePhoto: null,
+    },
+    entries: Object.fromEntries(
+      Object.entries(state.entries).map(([dateKey, entry]) => [
+        dateKey,
+        {
+          ...entry,
+          progressPhoto: null,
+        },
+      ]),
+    ),
+  };
+}
+
 function isLegacyFriendshipUserIdError(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   const message = error.message.toLowerCase();
@@ -72,6 +94,12 @@ function isDuplicateFriendshipError(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   const message = error.message.toLowerCase();
   return message.includes("duplicate") || message.includes("unique") || message.includes("already exists");
+}
+
+function isMissingRpcError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const message = error.message.toLowerCase();
+  return message.includes("function") || message.includes("schema cache") || message.includes("could not find");
 }
 
 // --------------- Cloud CRUD ---------------
@@ -108,7 +136,7 @@ export async function pushStateToCloud(
           display_name: state.profile.name?.trim() || "Vela",
           username: state.user.username,
           player_code: state.playerCode,
-          app_state: state,
+          app_state: buildCloudSafeState(state),
           public_card: publicCard,
           updated_at: nowIso(),
         }),
@@ -234,10 +262,23 @@ export async function fetchCloudFriends(
     if (friendIds.length === 0) return [];
 
     const encodedIds = friendIds.map((id) => encodeURIComponent(id)).join(",");
-    const cards = await restRequest<DbPublicCard[]>(
-      accessToken,
-      `/vela_public_cards?owner_id=in.(${encodedIds})&select=*`,
-    );
+    let cards: DbPublicCard[];
+    try {
+      cards = await restRequest<DbPublicCard[]>(
+        accessToken,
+        "/rpc/vela_public_cards_by_owner_ids",
+        {
+          method: "POST",
+          body: JSON.stringify({ owner_ids: friendIds }),
+        },
+      );
+    } catch (error) {
+      if (!isMissingRpcError(error)) throw error;
+      cards = await restRequest<DbPublicCard[]>(
+        accessToken,
+        `/vela_public_cards?owner_id=in.(${encodedIds})&select=*`,
+      );
+    }
 
     return cards.map(mapCardRowToFriend);
   } catch {
@@ -256,10 +297,23 @@ export async function findFriendByCode(
   if (!/^[A-Z0-9]{6}$/.test(normalized)) return null;
 
   try {
-    const rows = await restRequest<DbPublicCard[]>(
-      accessToken,
-      `/vela_public_cards?player_code=eq.${encodeURIComponent(normalized)}&select=*&limit=1`,
-    );
+    let rows: DbPublicCard[];
+    try {
+      rows = await restRequest<DbPublicCard[]>(
+        accessToken,
+        "/rpc/vela_find_public_card_by_code",
+        {
+          method: "POST",
+          body: JSON.stringify({ lookup_code: normalized }),
+        },
+      );
+    } catch (error) {
+      if (!isMissingRpcError(error)) throw error;
+      rows = await restRequest<DbPublicCard[]>(
+        accessToken,
+        `/vela_public_cards?player_code=eq.${encodeURIComponent(normalized)}&select=*&limit=1`,
+      );
+    }
     const row = rows[0];
     if (!row) return null;
 

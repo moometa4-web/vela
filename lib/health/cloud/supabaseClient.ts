@@ -19,15 +19,21 @@ export interface SupabaseConfig {
 
 let _cachedConfig: SupabaseConfig | null | undefined;
 
+function normalizeSupabaseUrl(value: string | undefined): string {
+  return (value ?? "")
+    .trim()
+    .replace(/\/+(rest|auth)\/v1\/?$/i, "")
+    .replace(/\/+$/, "");
+}
+
 export function getSupabaseConfig(): SupabaseConfig | null {
   if (_cachedConfig !== undefined) return _cachedConfig;
 
-  const url = (typeof process !== "undefined"
-    ? process.env.NEXT_PUBLIC_VELA_SUPABASE_URL
-    : undefined
-  )
-    ?.trim()
-    .replace(/\/+$/, "");
+  const url = normalizeSupabaseUrl(
+    typeof process !== "undefined"
+      ? process.env.NEXT_PUBLIC_VELA_SUPABASE_URL
+      : undefined,
+  );
 
   const anonKey = (typeof process !== "undefined"
     ? process.env.NEXT_PUBLIC_VELA_SUPABASE_ANON_KEY

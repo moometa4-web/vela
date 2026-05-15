@@ -6,7 +6,7 @@ export const LEGACY_FRIENDS_KEY = "vela_friends";
 export const LEGACY_PLAYER_CODE_KEY = "vela_player_code";
 export const REMINDER_LOG_KEY = "vela_reminder_log_v1";
 export const FRIEND_CARD_REGISTRY_KEY = "vela_friend_cards_v1";
-export const APP_VERSION = 9;
+export const APP_VERSION = 10;
 export const FRIEND_CARD_VERSION = 1;
 export const VELA_PREMIUM_PRODUCT_ID = "com.vela.health.premium.monthly";
 export const VELA_PREMIUM_MONTHLY_PRICE_THB = 60;
@@ -83,6 +83,7 @@ export const DEFAULT_ENTRY: HealthEntry = {
   water: 0,
   sleep: 0,
   workout: 0,
+  weightKg: null,
   meals: [],
   health: null,
   progressPhoto: null,

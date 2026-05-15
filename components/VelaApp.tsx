@@ -5,9 +5,9 @@ import Link from 'next/link';
 
 import { DEFAULT_ENTRY, DEFAULT_GOALS, DEFAULT_PERFORMANCE_RECORDS, DEFAULT_PREFERENCES, DEFAULT_REMINDERS, DEFAULT_SUBSCRIPTION, FRIEND_CARD_REGISTRY_KEY, FRIEND_CARD_VERSION, REMINDER_LOG_KEY, STORAGE_KEY, VELA_PREMIUM_MONTHLY_PRICE_THB, VELA_PREMIUM_PRODUCT_ID } from '@/lib/health/constants';
 import FloatingDevTools from '@/components/vela/FloatingDevTools';
-import { createPreviewTrial, formatSubscriptionDate, getSubscriptionDisplayStatus, isPremiumEntitled, mergeSubscriptionStatus } from '@/lib/health/billing';
+import { formatSubscriptionDate, getSubscriptionDisplayStatus, isPremiumEntitled } from '@/lib/health/billing';
 import { type AdRewardGrant, type AdWatchState, claimAdReward, isFeatureUnlocked, loadAdState, saveAdState, FREE_FOOD_FAVORITES_LIMIT, canWatchRewardedAd, getAvailableCampaigns, DEMO_CAMPAIGNS } from '@/lib/health/ads';
-import { AdPlacementSlot, AdGatedOverlay, AdRewardSummary, RewardedAdButton } from '@/components/ads/VelaAds';
+import { AdGatedOverlay, AdRewardSummary, RewardedAdButton } from '@/components/ads/VelaAds';
 import { initializeAdMob, showRewardedAd } from '@/lib/health/admob';
 import {
   addVelaCloudFriend,
@@ -25,13 +25,13 @@ import {
   getValidVelaCloudSession,
   getVelaCloudStatus,
   loadStoredVelaCloudSession,
-  mapPublicCardToFriend,
   normalizeCloudEmail,
   removeVelaCloudFriend,
   saveVelaCloudSession,
   signInVelaWithPassword,
   signUpVelaWithPassword,
   upsertVelaCloudProfile,
+  verifyVelaAppleSubscription,
   verifyVelaAppleIdentityToken,
   verifyVelaEmailLinkToken,
   type VelaCloudSession,
@@ -98,7 +98,6 @@ import type {
   PublicFriendCard,
   ReminderId,
   ReminderSetting,
-  SubscriptionState,
 } from '@/types/health';
 
 /* ════════════════════════════════════
@@ -109,15 +108,16 @@ interface DayData {
   steps: number;
   workout: number;
   sleep: number;
+  weightKg: null | number;
   meals: FoodItem[];
   progressPhoto: ProgressPhoto | null;
   mood: FriendMoodId;
   notes: string;
 }
 
-type HistoryMap = Record<string, HealthEntry>;
 type TabId = 'home' | 'rank' | 'stats' | 'profile';
-type Metric = 'overall' | MetricId | 'energy';
+type Metric = 'overall' | MetricId | 'energy' | 'weight';
+type MetricDetailId = MetricId | 'weight';
 type PetMood = FriendMoodId;
 type AppNotificationKind = 'reminder' | 'system';
 type ChartRange = '7d' | '30d' | 'month' | 'year';
@@ -788,11 +788,17 @@ const UI_COPY = {
       caloriesExercise: 'Exercise Burn',
       caloriesUsedToday: 'Used Today',
       caloriesIn: 'Calories In',
+      caloriesInEstimated: 'Estimated Food',
       caloriesRemaining: 'Remaining',
       caloriesUsedSourceApple: 'Health: resting + active',
       caloriesUsedSourceManual: 'Your TDEE setting',
       caloriesUsedSourceEstimate: 'BMR + activity estimate',
       dailyCalorieTarget: 'Daily Target',
+      details: 'Details',
+      weight: 'Weight',
+      latestWeight: 'Latest weight',
+      weightHelper: 'Logged weight updates TDEE estimates.',
+      kg: 'kg',
       protein: 'Protein',
       dailyNotes: 'Daily Notes',
       savedFor: 'Saved for',
@@ -824,6 +830,8 @@ const UI_COPY = {
       foodPlaceholder: 'Food',
       add: 'Add',
       noFoodLogged: 'No food logged yet.',
+      foodEstimateShort: 'Default used because no food was logged',
+      foodEstimateWarning: 'Food calories are estimated from the sex default and may be inaccurate because no meal was logged.',
       foodLocked: 'Food log is locked for future dates.',
       remove: 'Remove',
       favoriteFoods: 'Favorites',
@@ -1128,11 +1136,17 @@ const UI_COPY = {
       caloriesExercise: 'แคลออกกำลัง',
       caloriesUsedToday: 'แคลที่ใช้วันนี้',
       caloriesIn: 'แคลอรีที่กิน',
+      caloriesInEstimated: 'แคลอาหารประมาณ',
       caloriesRemaining: 'เหลือ/เกิน',
       caloriesUsedSourceApple: 'Health: พัก + กิจกรรม',
       caloriesUsedSourceManual: 'จาก TDEE ที่กรอก',
       caloriesUsedSourceEstimate: 'BMR + กิจกรรมโดยประมาณ',
       dailyCalorieTarget: 'เป้าต่อวัน',
+      details: 'รายละเอียด',
+      weight: 'น้ำหนัก',
+      latestWeight: 'น้ำหนักล่าสุด',
+      weightHelper: 'บันทึกน้ำหนักเพื่อให้ TDEE แม่นขึ้น',
+      kg: 'กก.',
       protein: 'โปรตีน',
       dailyNotes: 'โน้ตวันนี้',
       savedFor: 'บันทึกของ',
@@ -1164,6 +1178,8 @@ const UI_COPY = {
       foodPlaceholder: 'อาหาร',
       add: 'เพิ่ม',
       noFoodLogged: 'ยังไม่ได้บันทึกอาหาร',
+      foodEstimateShort: 'ใช้ค่ามาตรฐาน เพราะยังไม่ได้กรอกอาหาร',
+      foodEstimateWarning: 'แคลอาหารเป็นค่าประมาณตามเพศ อาจคลาดเคลื่อนเพราะยังไม่ได้กรอกอาหารจริง',
       foodLocked: 'วันในอนาคตยังบันทึกอาหารไม่ได้',
       remove: 'ลบ',
       favoriteFoods: 'เมนูโปรด',
@@ -1563,6 +1579,14 @@ function getBestStepsBefore(entries: Record<string, HealthEntry>, dateKey: strin
   );
 }
 
+function isRealLeaderboardCard(card: PublicFriendCard): boolean {
+  const name = card.name.trim().toLowerCase();
+  if (!card.code || card.code.length !== 6) return false;
+  if (/(^|\s)(bot|demo|sample|seed|fixture|fake)(\s|$)/i.test(name)) return false;
+  if (/^friend\s+(don|fix|test)\b/i.test(name)) return false;
+  return true;
+}
+
 function getStepRecordBonusExp(previousBest: number, nextSteps: number): number {
   if (previousBest <= 0 || nextSteps <= previousBest) return 0;
   const improvement = nextSteps - previousBest;
@@ -1651,6 +1675,7 @@ function toDisplayDayData(value: Partial<HealthEntry> | undefined): DayData {
     steps: record.steps,
     workout: record.workout,
     sleep: record.sleep,
+    weightKg: record.weightKg,
     meals: record.meals,
     progressPhoto: record.progressPhoto,
     mood: getPetMood(record.mood),
@@ -1660,7 +1685,7 @@ function toDisplayDayData(value: Partial<HealthEntry> | undefined): DayData {
 
 function hasEntryContent(value: Partial<HealthEntry> | undefined): boolean {
   const record = normalizeEntry(value);
-  return record.steps > 0 || record.water > 0 || record.sleep > 0 || record.workout > 0 || record.meals.length > 0 || Boolean(record.progressPhoto) || Boolean(record.notes.trim());
+  return record.steps > 0 || record.water > 0 || record.sleep > 0 || record.workout > 0 || record.weightKg !== null || record.meals.length > 0 || Boolean(record.progressPhoto) || Boolean(record.notes.trim());
 }
 
 const DAILY_EXP_SUMMARY_KEY = 'vela_daily_exp_summary_v1';
@@ -2132,6 +2157,7 @@ export default function VelaApp() {
   const [leaderboardSheet, setLeaderboardSheet] = useState<null | 'server' | 'friends'>(null);
   const [serverLeaderboardBusy, setServerLeaderboardBusy] = useState(false);
   const [rankSheetOpen, setRankSheetOpen] = useState(false);
+  const [metricDetail, setMetricDetail] = useState<MetricDetailId | null>(null);
   const [copyLabel, setCopyLabel] = useState('Copy');
   const [backupMsg, setBackupMsg] = useState('');
   const [cloudSession, setCloudSession] = useState<VelaCloudSession | null>(null);
@@ -2443,34 +2469,10 @@ export default function VelaApp() {
   const applyBillingStatus = useCallback((status: NativeBillingStatus, fallbackMessage = '') => {
     setBillingRuntime(status);
 
-    if (status.status && status.entitlement) {
-      const patch: Partial<SubscriptionState> = {
-        productId: status.productId || VELA_PREMIUM_PRODUCT_ID,
-        status: status.status,
-        entitlement: status.entitlement,
-        startedAt: status.startedAt ?? '',
-        trialEndsAt: status.trialEndsAt ?? '',
-        currentPeriodEndsAt: status.currentPeriodEndsAt ?? '',
-        renewsAt: status.renewsAt ?? '',
-        lastVerifiedAt: status.lastVerifiedAt ?? new Date().toISOString(),
-        originalTransactionId: status.originalTransactionId ?? '',
-        environment: status.environment ?? 'unknown',
-      };
-      const source =
-        status.source === 'storekit' || status.source === 'server' || status.source === 'local_preview'
-          ? status.source
-          : 'storekit';
-
-      patchState((current) => ({
-        ...current,
-        subscription: mergeSubscriptionStatus(current.subscription ?? DEFAULT_SUBSCRIPTION, patch, source),
-      }));
-    }
-
     if (status.message || fallbackMessage) {
       setBillingFeedback(status.message || fallbackMessage);
     }
-  }, [patchState, setBillingFeedback]);
+  }, [setBillingFeedback]);
 
   const refreshBillingStatus = useCallback(async (feedbackMessage = '') => {
     const status = await getNativeBillingStatus(VELA_PREMIUM_PRODUCT_ID);
@@ -2501,6 +2503,7 @@ export default function VelaApp() {
       workoutMinutes: Math.max(0, Math.round(snapshot.workoutMinutes)),
       activeEnergyKcal: Math.max(0, Math.round(snapshot.activeEnergyKcal)),
       basalEnergyKcal: Math.max(0, Math.round(snapshot.basalEnergyKcal)),
+      bodyMassKg: snapshot.bodyMassKg === null ? null : Number(Math.max(0, snapshot.bodyMassKg).toFixed(1)),
       averageHeartRate: snapshot.averageHeartRate === null ? null : Math.max(0, Math.round(snapshot.averageHeartRate)),
       restingHeartRate: snapshot.restingHeartRate === null ? null : Math.max(0, Math.round(snapshot.restingHeartRate)),
       sourceNames: Array.from(new Set(snapshot.sourceNames.filter((entry) => entry.trim()))),
@@ -2513,12 +2516,22 @@ export default function VelaApp() {
         steps: normalizedSnapshot.steps > 0 ? normalizedSnapshot.steps : currentEntry.steps,
         sleep: normalizedSnapshot.sleepHours > 0 ? Math.round(normalizedSnapshot.sleepHours * 2) / 2 : currentEntry.sleep,
         workout: normalizedSnapshot.workoutMinutes > 0 ? normalizedSnapshot.workoutMinutes : currentEntry.workout,
+        weightKg: normalizedSnapshot.bodyMassKg && normalizedSnapshot.bodyMassKg > 0 ? normalizedSnapshot.bodyMassKg : currentEntry.weightKg,
         health: normalizedSnapshot,
       });
 
       return applyStepRecordState({
         ...current,
         setupComplete: current.setupComplete,
+        profile: normalizedSnapshot.bodyMassKg && normalizedSnapshot.bodyMassKg > 0 && normalizedSnapshot.dateKey === REAL_TODAY
+          ? {
+              ...current.profile,
+              energy: {
+                ...current.profile.energy,
+                weightKg: normalizedSnapshot.bodyMassKg,
+              },
+            }
+          : current.profile,
         healthSync: {
           ...current.healthSync,
           enabled: true,
@@ -2531,7 +2544,7 @@ export default function VelaApp() {
     });
 
     return normalizedSnapshot;
-  }, [patchState]);
+  }, [REAL_TODAY, patchState]);
 
   const syncAppleHealthDates = useCallback(async (dateKeys: string[], requestStamp?: null | string) => {
     const appliedSnapshots: HealthSyncSnapshot[] = [];
@@ -2679,6 +2692,8 @@ export default function VelaApp() {
   const D = toDisplayDayData(selectedEntry);
   const selectedEnergy = getEnergySummary(selectedEntry, energyProfile, goals);
   const todayEnergy = getEnergySummary(todayEntry, energyProfile, goals);
+  const selectedHasLoggedFood = selectedEntry.meals.length > 0;
+  const todayHasLoggedFood = todayEntry.meals.length > 0;
   const finalizedHistory = Object.fromEntries(
     Object.entries(history).filter(([dateKey]) => dateKey < REAL_TODAY),
   );
@@ -2690,6 +2705,15 @@ export default function VelaApp() {
       : selectedEnergy.source;
   const lifetimeStats = getLifetimeStats(history, goals);
   const selectedFoodTotals = getFoodTotals(selectedEntry);
+  const selectedWeightKg = selectedEntry.weightKg ?? energyProfile.weightKg;
+  const latestLoggedWeight = Object.entries(history)
+    .filter(([dateKey, entry]) => dateKey <= currentDate && normalizeEntry(entry).weightKg !== null)
+    .sort(([a], [b]) => b.localeCompare(a))[0] ?? null;
+  const latestLoggedWeightEntry = latestLoggedWeight ? normalizeEntry(latestLoggedWeight[1]) : null;
+  const previousLoggedWeight = Object.entries(history)
+    .filter(([dateKey, entry]) => dateKey < currentDate && normalizeEntry(entry).weightKg !== null)
+    .sort(([a], [b]) => b.localeCompare(a))[0] ?? null;
+  const previousLoggedWeightEntry = previousLoggedWeight ? normalizeEntry(previousLoggedWeight[1]) : null;
   const foodFavorites = appState?.profile.foodFavorites ?? [];
   const performanceRecords = appState?.records ?? DEFAULT_PERFORMANCE_RECORDS;
   const finalizedStepRecordExp = getStepRecordBonusTotal(performanceRecords, (dateKey) => dateKey < REAL_TODAY);
@@ -2697,9 +2721,14 @@ export default function VelaApp() {
   const selectedStepRecordBonus = performanceRecords.stepBonuses[currentDate] ?? null;
   const selectedBestBefore = getBestStepsBefore(history, currentDate);
   const stepsUntilRecord = Math.max(0, selectedBestBefore.steps + 1 - selectedEntry.steps);
-  const selectedCaloriesLabel = selectedEnergy.caloriesIn > 0
+  const selectedCaloriesLabel = selectedEnergy.caloriesInEstimated
+    ? `${selectedEnergy.caloriesIn.toLocaleString()} kcal`
+    : selectedEnergy.caloriesIn > 0
     ? `${selectedEnergy.caloriesIn.toLocaleString()} kcal`
     : language === 'th' ? 'ยังไม่มีแคลอรี' : 'No calories yet';
+  const selectedFoodEstimateWarning = selectedEnergy.caloriesInEstimated
+    ? `${copy.home.foodEstimateWarning} (${sexLabels[energyProfile.sex]} ${selectedEnergy.estimatedFoodCalories.toLocaleString()} kcal)`
+    : '';
   const selectedExerciseCaloriesLabel = `${selectedEnergy.activeEnergyKcal.toLocaleString()} kcal`;
   const selectedCaloriesRemaining = selectedEnergy.tdee - selectedEnergy.caloriesIn;
   const selectedCaloriesRemainingLabel = selectedCaloriesRemaining >= 0
@@ -2714,6 +2743,7 @@ export default function VelaApp() {
       ? copy.home.caloriesUsedSourceManual
       : copy.home.caloriesUsedSourceEstimate;
   const selectedRemainingTdeeHelper = `TDEE ${selectedEnergy.tdee.toLocaleString()} kcal · ${selectedUsedCaloriesHelper}`;
+  const selectedRemainingTdeeCompactHelper = `TDEE ${selectedEnergy.tdee.toLocaleString()} kcal`;
   const finalizedStats = getLifetimeStats(finalizedHistory, goals);
   const todayPendingExp = getDailyScore(todayEntry, goals) + todayStepRecordBonus;
   const monthlyBaseExp = getMonthlyTotalScore(finalizedHistory, goals, REAL_TODAY) + getStepRecordBonusTotal(performanceRecords, (dateKey) => {
@@ -2898,12 +2928,6 @@ export default function VelaApp() {
     revoked: copy.settings.billingRevoked,
     unknown: copy.settings.billingUnknown,
   }[subscriptionStatus];
-  const subscriptionSourceLabel =
-    subscription.source === 'storekit'
-      ? copy.settings.billingStoreKit
-      : subscription.source === 'server'
-      ? copy.settings.billingServer
-      : copy.settings.billingPreview;
     const configuredMonthlyPriceLabel =
       language === 'th'
         ? `${VELA_PREMIUM_MONTHLY_PRICE_THB} บาท/เดือน`
@@ -2915,35 +2939,74 @@ export default function VelaApp() {
   const startMonthlySubscription = useCallback(async () => {
     setBillingBusy(true);
     try {
-      const status = await purchaseNativeMonthly(VELA_PREMIUM_PRODUCT_ID);
-      applyBillingStatus(status, copy.settings.billingActive);
+      if (!cloudSession) {
+        throw new Error(language === 'th' ? 'ล็อกอินก่อนสมัคร Premium' : 'Sign in before subscribing to Premium.');
+      }
+      const session = await getValidVelaCloudSession(cloudSession);
+      setCloudSession(session);
+      saveVelaCloudSession(session);
+
+      const status = await purchaseNativeMonthly(VELA_PREMIUM_PRODUCT_ID, session.userId);
+      setBillingRuntime(status);
+      if (!status.signedTransactionJws) {
+        setBillingFeedback(status.message || copy.settings.billingNativeOnly);
+        return;
+      }
+
+      const serverSubscription = await verifyVelaAppleSubscription(session, status.signedTransactionJws);
+      patchState((current) => ({
+        ...current,
+        user: {
+          ...current.user,
+          id: session.userId,
+          email: session.email || current.user.email,
+          mode: 'cloud',
+        },
+        subscription: serverSubscription,
+      }));
+      setBillingFeedback(copy.settings.billingActive);
     } catch (error) {
-      setBillingFeedback(copy.settings.billingNativeOnly);
+      setBillingFeedback(error instanceof Error ? error.message : copy.settings.billingNativeOnly);
     } finally {
       setBillingBusy(false);
     }
-  }, [applyBillingStatus, copy.settings.billingActive, copy.settings.billingNativeOnly, setBillingFeedback]);
+  }, [cloudSession, copy.settings.billingActive, copy.settings.billingNativeOnly, language, patchState, setBillingFeedback]);
 
   const restoreSubscription = useCallback(async () => {
     setBillingBusy(true);
     try {
+      if (!cloudSession) {
+        throw new Error(language === 'th' ? 'ล็อกอินก่อนกู้คืน Premium' : 'Sign in before restoring Premium.');
+      }
+      const session = await getValidVelaCloudSession(cloudSession);
+      setCloudSession(session);
+      saveVelaCloudSession(session);
+
       const status = await restoreNativePurchases(VELA_PREMIUM_PRODUCT_ID);
-      applyBillingStatus(status, copy.settings.billingRestored);
+      setBillingRuntime(status);
+      if (!status.signedTransactionJws) {
+        setBillingFeedback(status.message || copy.settings.billingNativeOnly);
+        return;
+      }
+
+      const serverSubscription = await verifyVelaAppleSubscription(session, status.signedTransactionJws);
+      patchState((current) => ({
+        ...current,
+        user: {
+          ...current.user,
+          id: session.userId,
+          email: session.email || current.user.email,
+          mode: 'cloud',
+        },
+        subscription: serverSubscription,
+      }));
+      setBillingFeedback(copy.settings.billingRestored);
     } catch (error) {
-      setBillingFeedback(copy.settings.billingNativeOnly);
+      setBillingFeedback(error instanceof Error ? error.message : copy.settings.billingNativeOnly);
     } finally {
       setBillingBusy(false);
     }
-  }, [applyBillingStatus, copy.settings.billingNativeOnly, copy.settings.billingRestored, setBillingFeedback]);
-
-  const startPreviewSubscription = useCallback(() => {
-    const previewTrial = createPreviewTrial();
-    patchState((current) => ({
-      ...current,
-      subscription: previewTrial,
-    }));
-    setBillingFeedback(copy.settings.billingPreviewStarted);
-  }, [copy.settings.billingPreviewStarted, patchState, setBillingFeedback]);
+  }, [cloudSession, copy.settings.billingNativeOnly, copy.settings.billingRestored, language, patchState, setBillingFeedback]);
 
   // Heart fill progress
   const heartFillPct = Math.min(D_TOTAL / 100, 1);
@@ -3434,6 +3497,36 @@ export default function VelaApp() {
     });
   }, [currentDate, isFitnessMetricLocked, patchState, REAL_TODAY]);
 
+  const setWeightValue = useCallback((value: number) => {
+    if (currentDate > REAL_TODAY) return;
+    const nextWeight = Number.isFinite(value) && value > 0
+      ? Number(Math.min(400, Math.max(20, value)).toFixed(1))
+      : null;
+    patchState((current) => {
+      const nextEntry = normalizeEntry({
+        ...(current.entries[currentDate] ?? DEFAULT_ENTRY),
+        weightKg: nextWeight,
+      });
+      return {
+        ...current,
+        setupComplete: true,
+        profile: currentDate === REAL_TODAY && nextWeight !== null
+          ? {
+              ...current.profile,
+              energy: {
+                ...current.profile.energy,
+                weightKg: nextWeight,
+              },
+            }
+          : current.profile,
+        entries: {
+          ...current.entries,
+          [currentDate]: nextEntry,
+        },
+      };
+    });
+  }, [currentDate, patchState, REAL_TODAY]);
+
   // ── Level Up detection ──
   useEffect(() => {
     if (!appState) return;
@@ -3871,14 +3964,15 @@ export default function VelaApp() {
       energy: getEnergySummary(normalized, energyProfile, goals),
     };
   });
-  const foodLoggedDays = energyHistory.filter(({ entry }) => entry.meals.length > 0).length;
-  const totalCaloriesIn = energyHistory.reduce((sum, item) => sum + item.energy.caloriesIn, 0);
-  const totalProteinIn = energyHistory.reduce((sum, item) => sum + item.energy.protein, 0);
-  const totalEnergyBalance = energyHistory.reduce((sum, item) => sum + item.energy.balance, 0);
+  const loggedEnergyHistory = energyHistory.filter(({ entry }) => entry.meals.length > 0);
+  const foodLoggedDays = loggedEnergyHistory.length;
+  const totalCaloriesIn = loggedEnergyHistory.reduce((sum, item) => sum + item.energy.loggedCaloriesIn, 0);
+  const totalProteinIn = loggedEnergyHistory.reduce((sum, item) => sum + item.energy.protein, 0);
+  const totalEnergyBalance = loggedEnergyHistory.reduce((sum, item) => sum + item.energy.balance, 0);
   const averageCaloriesIn = foodLoggedDays ? Math.round(totalCaloriesIn / foodLoggedDays) : 0;
   const averageProteinIn = foodLoggedDays ? Math.round(totalProteinIn / foodLoggedDays) : 0;
   const averageEnergyBalance = foodLoggedDays ? Math.round(totalEnergyBalance / foodLoggedDays) : 0;
-  const todayEnergyDone = todayEnergy.caloriesIn > 0 && Math.abs(todayEnergy.balance) <= 150;
+  const todayEnergyDone = !todayEnergy.caloriesInEstimated && todayEnergy.caloriesIn > 0 && Math.abs(todayEnergy.balance) <= 150;
   const todayEnergyProgress = Math.min(100, (todayEnergy.caloriesIn / Math.max(1, todayEnergy.targetCalories)) * 100);
 
   const chartLocale = language === 'th' ? 'th-TH' : 'en-US';
@@ -3903,6 +3997,7 @@ export default function VelaApp() {
     if (dateKey > REAL_TODAY) return 0;
     if (chartMetric === 'overall') return calcTotal(history[dateKey], goals);
     if (chartMetric === 'energy') return getEnergySummary(normalizeEntry(history[dateKey]), energyProfile, goals).caloriesIn;
+    if (chartMetric === 'weight') return normalizeEntry(history[dateKey]).weightKg ?? 0;
     return Number(normalizeEntry(history[dateKey])[chartMetric]) || 0;
   };
   const createDailyChartPoint = (dateKey: string) => {
@@ -3954,7 +4049,7 @@ export default function VelaApp() {
     : language === 'th'
     ? `กำลังดู ${chartRangeLabel} ล่าสุด`
     : `Showing ${chartRangeLabel.toLowerCase()}.`;
-  const chartColors: Record<string, string> = { overall: '#FF6B00', steps: '#00C2FF', water: '#0D9488', sleep: '#AF52DE', workout: '#D4ED31', energy: '#FFB347' };
+  const chartColors: Record<string, string> = { overall: '#FF6B00', steps: '#00C2FF', water: '#0D9488', sleep: '#AF52DE', workout: '#D4ED31', energy: '#FFB347', weight: '#F472B6' };
   const cTheme = chartColors[chartMetric];
 
   // Leaderboard
@@ -3983,7 +4078,7 @@ export default function VelaApp() {
     })),
   ].sort((a, b) => b.level !== a.level ? b.level - a.level : b.exp - a.exp);
   const serverLeaderboardMap = new Map<string, LeaderboardEntry>();
-  for (const card of serverLeaderboard.slice(0, 50)) {
+  for (const card of serverLeaderboard.filter(isRealLeaderboardCard).slice(0, 50)) {
     if (!card.code) continue;
     serverLeaderboardMap.set(card.code, {
       name: card.name || 'Vela',
@@ -4040,7 +4135,12 @@ export default function VelaApp() {
   const serverLeaderboardSection = (
     <section style={{ marginBottom: 18 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 12 }}>
-        <h3 style={{ fontSize: '1.1rem', fontWeight: 700, color: '#FFF' }}>{language === 'th' ? 'อันดับทั้งเซิร์ฟ' : 'Server Leaderboard'}</h3>
+        <div>
+          <h3 style={{ fontSize: '1.1rem', fontWeight: 700, color: '#FFF' }}>{language === 'th' ? 'อันดับทั้งเซิร์ฟ' : 'Server Leaderboard'}</h3>
+          <div style={{ color: 'var(--text-g)', fontSize: '0.68rem', lineHeight: 1.35, marginTop: 3 }}>
+            {language === 'th' ? 'แสดงเฉพาะบัญชีจริงที่ซิงก์ออนไลน์ ไม่มีแถวบอท/ตัวอย่าง' : 'Only real synced accounts are shown. No bot or sample rows.'}
+          </div>
+        </div>
         <button type="button" className="leaderboard-more-btn" onClick={() => setLeaderboardSheet('server')}>
           {language === 'th' ? 'ดู 50 อันดับ' : 'Top 50'}
         </button>
@@ -4074,6 +4174,135 @@ export default function VelaApp() {
     { key: 'workout', label: metricLabels.workout, goal: goals.workout,   unit: metricUnits.workout,     color: '#D4ED31',
       icon: <svg width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg> },
   ] as const;
+  const detailTrendDates = Array.from({ length: 7 }, (_, index) => shiftDateKey(currentDate, index - 6)).filter((dateKey) => dateKey <= REAL_TODAY);
+  const getDetailTrendValue = (id: MetricDetailId, entry: HealthEntry): number => {
+    if (id === 'weight') return entry.weightKg ?? 0;
+    return Number(entry[id]) || 0;
+  };
+  const metricDetailData = metricDetail ? (() => {
+    const sourceLabel = healthSourceLabel;
+    const trendValues = detailTrendDates.map((dateKey) => {
+      const entry = normalizeEntry(history[dateKey]);
+      return {
+        dateKey,
+        label: formatAppShortDateLabel(dateKey, language),
+        value: getDetailTrendValue(metricDetail, entry),
+      };
+    });
+    const trendMax = Math.max(1, ...trendValues.map((point) => point.value));
+    const trend = trendValues.map((point) => ({
+      ...point,
+      pct: Math.max(5, Math.min(100, (point.value / trendMax) * 100)),
+    }));
+    const labelOf = (key: MetricDetailId) => key === 'weight' ? copy.home.weight : metricLabels[key];
+    const unitOf = (key: MetricDetailId) => key === 'weight' ? copy.home.kg : metricUnits[key];
+    const progressOf = (value: number, goal: number) => Math.min(100, Math.max(0, (value / Math.max(1, goal)) * 100));
+    const previousWeight = previousLoggedWeightEntry?.weightKg ?? null;
+    const weightDelta = selectedWeightKg && previousWeight ? Number((selectedWeightKg - previousWeight).toFixed(1)) : null;
+    const common = {
+      id: metricDetail,
+      title: labelOf(metricDetail),
+      unit: unitOf(metricDetail),
+      trend,
+    };
+
+    if (metricDetail === 'steps') {
+      const remaining = Math.max(0, goals.steps - D.steps);
+      const distanceKm = Number((D.steps * 0.00075).toFixed(1));
+      return {
+        ...common,
+        accent: '#00C2FF',
+        value: D.steps.toLocaleString(),
+        progressPct: progressOf(D.steps, goals.steps),
+        subtitle: language === 'th' ? `จาก Apple Health · เป้า ${goals.steps.toLocaleString()} ${metricUnits.steps}` : `From Apple Health · Goal ${goals.steps.toLocaleString()} ${metricUnits.steps}`,
+        stats: [
+          { label: language === 'th' ? 'เหลือถึงเป้า' : 'To goal', value: `${remaining.toLocaleString()} ${metricUnits.steps}` },
+          { label: language === 'th' ? 'สถิติเดิม' : 'Best before', value: `${selectedBestBefore.steps.toLocaleString()} ${metricUnits.steps}` },
+          { label: language === 'th' ? 'ระยะประมาณ' : 'Approx distance', value: `${distanceKm.toLocaleString()} km` },
+          { label: language === 'th' ? 'แหล่งข้อมูล' : 'Source', value: sourceLabel },
+        ],
+        note: language === 'th' ? 'ก้าวเดินใช้ทำลายสถิติและรับ EXP เพิ่มหลังจบวันเมื่อทำสถิติใหม่' : 'Steps can break your record and grant bonus EXP after the day ends.',
+      };
+    }
+
+    if (metricDetail === 'water') {
+      const remaining = Math.max(0, goals.water - D.water);
+      return {
+        ...common,
+        accent: '#0D9488',
+        value: D.water.toLocaleString(),
+        progressPct: progressOf(D.water, goals.water),
+        subtitle: language === 'th' ? `1 แก้ว = 250 ml · เป้า ${goals.water} แก้ว` : `1 glass = 250 ml · Goal ${goals.water} glasses`,
+        stats: [
+          { label: language === 'th' ? 'ดื่มแล้ว' : 'Logged', value: `${Math.round(D.water * 250).toLocaleString()} ml` },
+          { label: language === 'th' ? 'เหลือ' : 'Remaining', value: `${remaining.toLocaleString()} ${metricUnits.water}` },
+          { label: language === 'th' ? 'ความคืบหน้า' : 'Progress', value: `${Math.round(progressOf(D.water, goals.water))}%` },
+        ],
+        note: language === 'th' ? 'การดื่มน้ำยังกรอกเองได้ เพราะ Apple Health ไม่ได้มีข้อมูลน้ำในทุกเครื่อง' : 'Hydration stays manual because Apple Health does not reliably provide water logs on every device.',
+      };
+    }
+
+    if (metricDetail === 'sleep') {
+      const gap = Number(Math.max(0, goals.sleep - D.sleep).toFixed(1));
+      return {
+        ...common,
+        accent: '#AF52DE',
+        value: D.sleep.toLocaleString(),
+        progressPct: progressOf(D.sleep, goals.sleep),
+        subtitle: language === 'th' ? `จาก Apple Health หรือกรอกเอง · เป้า ${goals.sleep} ชั่วโมง` : `From Apple Health or manual · Goal ${goals.sleep} hours`,
+        stats: [
+          { label: language === 'th' ? 'เหลือถึงเป้า' : 'To goal', value: `${gap.toLocaleString()} ${metricUnits.sleep}` },
+          { label: language === 'th' ? 'คุณภาพวันนี้' : 'Today status', value: D.sleep >= goals.sleep ? (language === 'th' ? 'ถึงเป้า' : 'On goal') : (language === 'th' ? 'ยังขาด' : 'Needs more') },
+          { label: language === 'th' ? 'แหล่งข้อมูล' : 'Source', value: sourceLabel },
+        ],
+        note: language === 'th' ? 'ข้อมูลการนอนช่วยให้คะแนนและสรุปรายสัปดาห์แม่นขึ้น โดยเฉพาะวันที่พักไม่พอ' : 'Sleep data improves score and weekly review accuracy, especially on low-recovery days.',
+      };
+    }
+
+    if (metricDetail === 'workout') {
+      const workoutKcal = selectedHealthSnapshot?.activeEnergyKcal ?? Math.round(D.workout * 5.5);
+      return {
+        ...common,
+        accent: '#D4ED31',
+        value: D.workout.toLocaleString(),
+        progressPct: progressOf(D.workout, goals.workout),
+        subtitle: language === 'th' ? 'เก็บ “นาทีออกกำลัง” แยกจากก้าวเดิน เพื่อไม่ให้นับซ้ำ' : 'Workout minutes stay separate from steps so activity is not double-counted.',
+        stats: [
+          { label: language === 'th' ? 'เป้าวันนี้' : 'Goal', value: `${goals.workout} ${metricUnits.workout}` },
+          { label: language === 'th' ? 'แคลกิจกรรม' : 'Active kcal', value: `${workoutKcal.toLocaleString()} kcal` },
+          { label: language === 'th' ? 'แหล่งข้อมูล' : 'Source', value: sourceLabel },
+        ],
+        note: language === 'th' ? 'ควรมีฟังก์ชันนี้ไว้ เพราะก้าวเดินคือการเคลื่อนไหวทั่วไป ส่วนออกกำลังคือ session/นาที workout จาก Fitness/Health' : 'This should stay: steps are general movement, while workout tracks exercise sessions from Fitness/Health.',
+      };
+    }
+
+    return {
+      ...common,
+      accent: '#F472B6',
+      value: selectedWeightKg ? selectedWeightKg.toLocaleString() : '—',
+      progressPct: 100,
+      subtitle: language === 'th' ? 'น้ำหนักรายวัน ใช้ช่วยคำนวณ BMR/TDEE ให้ตรงขึ้น' : 'Daily weight helps keep BMR/TDEE estimates current.',
+      stats: [
+        { label: copy.home.latestWeight, value: latestLoggedWeightEntry?.weightKg ? `${latestLoggedWeightEntry.weightKg.toLocaleString()} ${copy.home.kg}` : `${energyProfile.weightKg.toLocaleString()} ${copy.home.kg}` },
+        { label: language === 'th' ? 'เทียบครั้งก่อน' : 'Vs previous', value: weightDelta === null ? '—' : `${weightDelta > 0 ? '+' : ''}${weightDelta.toLocaleString()} ${copy.home.kg}` },
+        { label: 'TDEE', value: `${selectedEnergy.tdee.toLocaleString()} kcal` },
+      ],
+      note: language === 'th' ? 'ถ้ากรอกน้ำหนักวันนี้ ระบบจะอัปเดตค่าน้ำหนักที่ใช้คำนวณ TDEE ด้วย' : 'Logging today’s weight also updates the profile weight used for TDEE.',
+    };
+  })() : null;
+  const renderMetricDetailButton = (id: MetricDetailId, accent: string) => (
+    <button
+      type="button"
+      className="metric-detail-btn"
+      style={{ '--metric-accent': accent } as CSSProperties}
+      onClick={(event) => {
+        event.stopPropagation();
+        setMetricDetail(id);
+      }}
+    >
+      {copy.home.details}
+    </button>
+  );
 
   const persistStateToCloud = useCallback(async (session: VelaCloudSession, state: AppState) => {
     const stateForCloud = sanitizeState({
@@ -4510,7 +4739,7 @@ export default function VelaApp() {
     } finally {
       setCloudBusy(false);
     }
-  }, [saveCurrentStateToCloud, setCloudFeedback]);
+  }, [language, saveCurrentStateToCloud, setCloudFeedback]);
 
   const pullCloudData = useCallback(async () => {
     setCloudBusy(true);
@@ -4750,13 +4979,30 @@ export default function VelaApp() {
 
   const refreshSupportReplies = useCallback(async (showFeedback = false) => {
     if (!appState || myCode === '------') return;
+    if (!cloudSession) {
+      if (showFeedback) {
+        setSupportFeedback(
+          language === 'th'
+            ? 'ล็อกอินก่อนเปิดห้องแชตแอดมิน'
+            : 'Sign in before opening the admin chat.',
+          true,
+        );
+      }
+      return;
+    }
 
     try {
       const endpoint = getSupportApiUrl();
-      const email = appState.user.email || cloudSession?.email || '';
+      const session = await getValidVelaCloudSession(cloudSession);
+      setCloudSession(session);
+      saveVelaCloudSession(session);
+      const email = appState.user.email || session.email || '';
       const response = await fetch(endpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          Authorization: `Bearer ${session.accessToken}`,
+          'Content-Type': 'application/json',
+        },
         body: JSON.stringify({
           intent: 'replies',
           playerCode: myCode,
@@ -4790,7 +5036,7 @@ export default function VelaApp() {
     } catch {
       if (showFeedback) setSupportFeedback(copy.settings.contactFailed, true);
     }
-  }, [appState, cloudSession?.email, copy.settings.contactFailed, copy.settings.contactNoReplies, language, myCode, setSupportFeedback]);
+  }, [appState, cloudSession, copy.settings.contactFailed, copy.settings.contactNoReplies, language, myCode, setSupportFeedback]);
 
   const submitSupportMessage = async () => {
     if (!appState || supportBusy) return;
@@ -4804,14 +5050,22 @@ export default function VelaApp() {
     setSupportBusy(true);
     try {
       const endpoint = getSupportApiUrl();
+      const sessionForSupport = cloudSession ? await getValidVelaCloudSession(cloudSession) : null;
+      if (sessionForSupport) {
+        setCloudSession(sessionForSupport);
+        saveVelaCloudSession(sessionForSupport);
+      }
       const response = await fetch(endpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          ...(sessionForSupport ? { Authorization: `Bearer ${sessionForSupport.accessToken}` } : {}),
+          'Content-Type': 'application/json',
+        },
         body: JSON.stringify({
           category: supportCategory,
           message,
           userId: appState.user.id,
-          email: appState.user.email || cloudSession?.email || '',
+          email: appState.user.email || sessionForSupport?.email || '',
           displayName: profileName,
           playerCode: myCode,
           appVersion: appState.version,
@@ -5135,7 +5389,7 @@ export default function VelaApp() {
   const getReminderCopy = useCallback((reminderId: ReminderId) => {
     if (reminderId === 'food') {
       const title = language === 'th' ? 'เช็กมื้ออาหาร' : 'Meal check';
-      return todayEnergy.caloriesIn === 0
+      return !todayHasLoggedFood
         ? {
             title,
             body: language === 'th'
@@ -5145,8 +5399,8 @@ export default function VelaApp() {
         : {
             title,
             body: language === 'th'
-              ? `บันทึกแล้ว ${todayEnergy.caloriesIn.toLocaleString()} kcal ถ้ามีมื้อที่ตกหล่นเติมก่อนจบวันได้เลย`
-              : `${todayEnergy.caloriesIn.toLocaleString()} kcal logged so far. Add anything missing before the day closes.`,
+              ? `บันทึกแล้ว ${todayEnergy.loggedCaloriesIn.toLocaleString()} kcal ถ้ามีมื้อที่ตกหล่นเติมก่อนจบวันได้เลย`
+              : `${todayEnergy.loggedCaloriesIn.toLocaleString()} kcal logged so far. Add anything missing before the day closes.`,
           };
     }
 
@@ -5156,7 +5410,7 @@ export default function VelaApp() {
         todayEntry.steps < goals.steps ? `${metricLabels.steps} ${(goals.steps - todayEntry.steps).toLocaleString()} ${metricUnits.steps}` : '',
         todayEntry.workout < goals.workout ? `${metricLabels.workout} ${Math.ceil(goals.workout - todayEntry.workout)} ${metricUnits.workout}` : '',
         todayEntry.sleep < goals.sleep ? `${metricLabels.sleep} ${(goals.sleep - todayEntry.sleep).toFixed(1)} ${metricUnits.sleep}` : '',
-        todayEnergy.caloriesIn === 0 ? copy.home.foodPlaceholder : '',
+        !todayHasLoggedFood ? copy.home.foodPlaceholder : '',
       ].filter(Boolean);
 
       return gaps.length > 0
@@ -5171,7 +5425,7 @@ export default function VelaApp() {
     }
 
     return REMINDER_COPY_BY_LANGUAGE[language][reminderId];
-  }, [copy.home.foodPlaceholder, goals, language, metricLabels, metricUnits, todayEnergy.caloriesIn, todayEntry.sleep, todayEntry.steps, todayEntry.water, todayEntry.workout]);
+  }, [copy.home.foodPlaceholder, goals, language, metricLabels, metricUnits, todayEnergy.loggedCaloriesIn, todayEntry.sleep, todayEntry.steps, todayEntry.water, todayEntry.workout, todayHasLoggedFood]);
 
   const buildNativeReminderConfigs = useCallback(() => {
     const settings = appState?.profile.reminders ?? DEFAULT_REMINDERS;
@@ -5346,7 +5600,7 @@ export default function VelaApp() {
       const hour = now.getHours();
       const candidates: Array<{ id: string; title: string; body: string }> = [];
 
-      if (hour >= 6 && hour < 11 && todayEntry.water === 0 && todayEnergy.caloriesIn === 0) {
+      if (hour >= 6 && hour < 11 && todayEntry.water === 0 && !todayHasLoggedFood) {
         candidates.push({
           id: 'morning-plan',
           title: language === 'th' ? 'เริ่มวันนี้เบา ๆ' : 'Start gently',
@@ -5356,7 +5610,7 @@ export default function VelaApp() {
         });
       }
 
-      if (hour >= 11 && hour < 16 && todayEnergy.caloriesIn === 0) {
+      if (hour >= 11 && hour < 16 && !todayHasLoggedFood) {
         candidates.push({
           id: 'meal-check',
           title: language === 'th' ? 'ยังไม่มีมื้อวันนี้' : 'No meal yet',
@@ -5382,7 +5636,7 @@ export default function VelaApp() {
           todayEntry.water < goals.water,
           todayEntry.sleep < goals.sleep,
           todayEntry.workout < goals.workout,
-          todayEnergy.caloriesIn === 0,
+          !todayHasLoggedFood,
         ].filter(Boolean).length;
         if (gapCount >= 2) {
           candidates.push({
@@ -5430,11 +5684,11 @@ export default function VelaApp() {
     language,
     preferences.reminderBanners,
     showReminderToast,
-    todayEnergy.caloriesIn,
     todayEntry.sleep,
     todayEntry.steps,
     todayEntry.water,
     todayEntry.workout,
+    todayHasLoggedFood,
   ]);
 
   useEffect(() => {
@@ -5757,17 +6011,26 @@ export default function VelaApp() {
             <strong>{selectedExerciseCaloriesLabel}</strong>
             <small>{language === 'th' ? 'จากเดิน + ออกกำลัง' : 'Steps + workouts'}</small>
           </div>
-          <div className="home-kcal-card eaten">
-            <span>{copy.home.caloriesIn}</span>
+          <div className={`home-kcal-card eaten${selectedEnergy.caloriesInEstimated ? ' estimated' : ''}`}>
+            <span>{selectedEnergy.caloriesInEstimated ? copy.home.caloriesInEstimated : copy.home.caloriesIn}</span>
             <strong>{selectedCaloriesLabel}</strong>
-            <small>{selectedFoodTotals.protein > 0 ? `${copy.home.protein} ${selectedFoodTotals.protein.toLocaleString()}g` : copy.home.foodEnergy}</small>
+            <small>
+              {selectedEnergy.caloriesInEstimated
+                ? copy.home.foodEstimateShort
+                : selectedFoodTotals.protein > 0
+                ? `${copy.home.protein} ${selectedFoodTotals.protein.toLocaleString()}g`
+                : copy.home.foodEnergy}
+            </small>
           </div>
           <div className={`home-kcal-card remaining${selectedCaloriesRemaining >= 0 ? ' calm' : ' hot'}`}>
             <span>{copy.home.caloriesRemaining}</span>
             <strong>{selectedCaloriesRemainingLabel}</strong>
-            <small>{selectedRemainingTdeeHelper}</small>
+            <small>{selectedRemainingTdeeCompactHelper}</small>
           </div>
         </div>
+        {selectedEnergy.caloriesInEstimated && (
+          <div className="food-estimate-warning">{selectedFoodEstimateWarning}</div>
+        )}
 
         {/* Active Ad Rewards Summary */}
         {/* AdRewardSummary moved to NotificationCenter */}
@@ -5919,6 +6182,7 @@ export default function VelaApp() {
               >
                 {language === 'th' ? 'สถิติ' : 'Record'}
               </button>
+              {renderMetricDetailButton('steps', '#00C2FF')}
               {isFitnessMetricLocked('steps') && <span className="health-lock-chip">{fitnessLockedMetricLabel}</span>}
             </div>
             <div className="mc-icon-row" style={{ color: '#00C2FF' }}>
@@ -5959,7 +6223,10 @@ export default function VelaApp() {
 
           {/* Water */}
           <div className="m-card">
-            <h3 className="mc-title">{metricLabels.water}</h3>
+            <div className="mc-title-row">
+              <h3 className="mc-title">{metricLabels.water}</h3>
+              {renderMetricDetailButton('water', '#0D9488')}
+            </div>
             <div className="mc-icon-row" style={{ color: '#0D9488' }}>
               <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg>
               <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
@@ -5990,7 +6257,10 @@ export default function VelaApp() {
 
           {/* Sleep */}
           <div className="m-card">
-            <h3 className="mc-title">{metricLabels.sleep}</h3>
+            <div className="mc-title-row">
+              <h3 className="mc-title">{metricLabels.sleep}</h3>
+              {renderMetricDetailButton('sleep', '#AF52DE')}
+            </div>
             <div className="mc-icon-row" style={{ color: '#AF52DE' }}>
               <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
               <input
@@ -6016,10 +6286,41 @@ export default function VelaApp() {
             )}
           </div>
 
+          {/* Weight */}
+          <div className="m-card weight-card">
+            <div className="mc-title-row">
+              <h3 className="mc-title">{copy.home.weight}</h3>
+              {renderMetricDetailButton('weight', '#F472B6')}
+            </div>
+            <div className="mc-icon-row" style={{ color: '#F472B6' }}>
+              <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path d="M4 19V8a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v11"/><path d="M8 10a4 4 0 0 1 8 0"/><path d="M12 10l2-2"/><path d="M3 19h18"/></svg>
+              <input
+                className="metric-input"
+                type="number"
+                inputMode="decimal"
+                min={20}
+                max={400}
+                step={0.1}
+                value={D.weightKg ?? ''}
+                placeholder={selectedWeightKg.toLocaleString()}
+                disabled={isFuture}
+                onChange={(event) => setWeightValue(Number(event.target.value))}
+              />
+              <span style={{ fontSize: '0.9rem', color: '#888' }}>{copy.home.kg}</span>
+            </div>
+            <p className="mc-sub">{copy.home.weightHelper}</p>
+            <p className="mc-sub" style={{ color: 'var(--text-g)', marginTop: 4 }}>
+              {latestLoggedWeightEntry?.weightKg
+                ? `${copy.home.latestWeight} ${latestLoggedWeightEntry.weightKg.toLocaleString()} ${copy.home.kg}`
+                : `${copy.profile.weight} ${energyProfile.weightKg.toLocaleString()} ${copy.home.kg}`}
+            </p>
+          </div>
+
           {/* Workout */}
           <div className={`m-card${isFitnessMetricLocked('workout') ? ' health-locked' : ''}`}>
             <div className="mc-title-row">
               <h3 className="mc-title">{metricLabels.workout}</h3>
+              {renderMetricDetailButton('workout', '#D4ED31')}
               {isFitnessMetricLocked('workout') && <span className="health-lock-chip">{fitnessLockedMetricLabel}</span>}
             </div>
             <div className="mc-icon-row" style={{ color: '#D4ED31', fontSize: '1.6rem', margin: '10px 0' }}>
@@ -6148,9 +6449,9 @@ export default function VelaApp() {
               <small>kcal</small>
             </div>
             <div>
-              <span>{copy.home.caloriesIn}</span>
+              <span>{selectedEnergy.caloriesInEstimated ? copy.home.caloriesInEstimated : copy.home.caloriesIn}</span>
               <strong>{selectedEnergy.caloriesIn.toLocaleString()}</strong>
-              <small>kcal</small>
+              <small>{selectedEnergy.caloriesInEstimated ? copy.home.foodEstimateShort : 'kcal'}</small>
             </div>
             <div>
               <span>{copy.home.caloriesRemaining}</span>
@@ -6158,6 +6459,9 @@ export default function VelaApp() {
               <small>{selectedRemainingTdeeHelper}</small>
             </div>
           </div>
+          {selectedEnergy.caloriesInEstimated && (
+            <div className="food-estimate-warning compact">{selectedFoodEstimateWarning}</div>
+          )}
 
           {!isFuture && (
             <>
@@ -6253,7 +6557,13 @@ export default function VelaApp() {
 
           <div className="food-log">
             {D.meals.length === 0 ? (
-              <div className="food-empty">{isFuture ? copy.home.foodLocked : copy.home.noFoodLogged}</div>
+              <div className="food-empty">
+                {isFuture
+                  ? copy.home.foodLocked
+                  : selectedHasLoggedFood
+                  ? copy.home.noFoodLogged
+                  : `${copy.home.noFoodLogged} · ${copy.home.foodEstimateShort}`}
+              </div>
             ) : (
               D.meals.slice().reverse().map((meal) => (
                 <div key={meal.id} className="food-row">
@@ -6422,8 +6732,8 @@ export default function VelaApp() {
               <div className="mc-bar-fill" style={{ background: '#FFB347', width: `${todayEnergyProgress}%`, borderRadius: 3, transition: 'width 0.8s ease' }}/>
             </div>
             <div style={{ marginTop: 6, textAlign: 'right' }}>
-              {todayEnergy.caloriesIn === 0
-                ? <span style={{ fontSize: '0.75rem', color: 'var(--text-g)' }}>{copy.score.logMeal}</span>
+              {todayEnergy.caloriesInEstimated
+                ? <span style={{ fontSize: '0.75rem', color: 'var(--text-g)' }}>{copy.home.foodEstimateShort}</span>
                 : todayEnergyDone
                 ? <span style={{ fontSize: '0.75rem', color: '#4ade80', fontWeight: 700 }}>{copy.score.balanced}</span>
                 : <span style={{ fontSize: '0.75rem', color: 'var(--text-g)' }}>{todayEnergy.balance > 0 ? `${todayEnergy.balance.toLocaleString()} ${copy.score.kcalOver}` : `${Math.abs(todayEnergy.balance).toLocaleString()} ${copy.score.kcalRemaining}`}</span>
@@ -6564,6 +6874,7 @@ export default function VelaApp() {
                 <option value="sleep">{metricLabels.sleep}</option>
                 <option value="workout">{metricLabels.workout}</option>
                 <option value="energy">{copy.stats.energy}</option>
+                <option value="weight">{copy.home.weight}</option>
               </select>
               <select
                 value={chartRange}
@@ -7332,6 +7643,7 @@ export default function VelaApp() {
                 { label: 'Workout', value: healthPreviewSnapshot ? healthPreviewSnapshot.workoutMinutes.toLocaleString() : '—', unit: 'min' },
                 { label: 'Active Energy', value: healthPreviewSnapshot ? healthPreviewSnapshot.activeEnergyKcal.toLocaleString() : '—', unit: 'kcal' },
                 { label: 'Resting Energy', value: healthPreviewSnapshot ? healthPreviewSnapshot.basalEnergyKcal.toLocaleString() : '—', unit: 'kcal' },
+                { label: 'Weight', value: healthPreviewSnapshot?.bodyMassKg ? healthPreviewSnapshot.bodyMassKg.toLocaleString() : '—', unit: 'kg' },
                 {
                   label: 'Heart Rate',
                   value: healthPreviewSnapshot?.averageHeartRate !== null && healthPreviewSnapshot?.averageHeartRate !== undefined
@@ -7765,6 +8077,78 @@ export default function VelaApp() {
                 );
               })}
             </div>
+          </div>
+        </div>
+      )}
+
+      {metricDetail && metricDetailData && (
+        <div className="sheet-backdrop" onClick={() => setMetricDetail(null)}>
+          <div
+            className="sheet-card metric-detail-sheet"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="sheet-header">
+              <div>
+                <div className="mc-title" style={{ marginBottom: 2 }}>
+                  {metricDetailData.title}
+                </div>
+                <div className="mc-sub" style={{ marginTop: 0 }}>
+                  {language === 'th' ? 'รายละเอียดและแนวโน้มของวันที่เลือก' : 'Details and trend for the selected day'}
+                </div>
+              </div>
+              <button className="sheet-close" type="button" onClick={() => setMetricDetail(null)}>
+                {copy.home.done}
+              </button>
+            </div>
+            <AdGatedOverlay
+              feature="metric_detail"
+              isPremium={subscriptionIsPremium}
+              adState={adState}
+              language={language}
+              placement="home"
+              onRewardClaimed={handleAdRewardClaimed}
+            >
+              <div
+                className="metric-detail-body"
+                style={{
+                  '--metric-accent': metricDetailData.accent,
+                  '--metric-progress': `${Math.min(100, Math.max(0, metricDetailData.progressPct))}%`,
+                } as CSSProperties}
+              >
+                <div className="metric-detail-hero">
+                  <div>
+                    <span>{selectedDateLabel}</span>
+                    <strong>{metricDetailData.value} <small>{metricDetailData.unit}</small></strong>
+                    <p>{metricDetailData.subtitle}</p>
+                  </div>
+                  <div className="metric-detail-ring">
+                    <span>{Math.round(metricDetailData.progressPct)}%</span>
+                  </div>
+                </div>
+                <div className="metric-detail-progress">
+                  <div style={{ width: `${metricDetailData.progressPct}%` }} />
+                </div>
+                <div className="metric-detail-stat-grid">
+                  {metricDetailData.stats.map((stat) => (
+                    <div key={stat.label}>
+                      <span>{stat.label}</span>
+                      <strong>{stat.value}</strong>
+                    </div>
+                  ))}
+                </div>
+                <div className="metric-detail-trend">
+                  {metricDetailData.trend.map((point) => (
+                    <div key={point.dateKey}>
+                      <div>
+                        <span style={{ height: `${point.pct}%` }} />
+                      </div>
+                      <small>{point.label}</small>
+                    </div>
+                  ))}
+                </div>
+                <p className="metric-detail-note">{metricDetailData.note}</p>
+              </div>
+            </AdGatedOverlay>
           </div>
         </div>
       )}

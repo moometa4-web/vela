@@ -45,6 +45,9 @@ export interface VelaAppleIdentity {
 export function buildCloudSafeAppState(state: AppState): AppState {
   return {
     ...state,
+    subscription: {
+      ...DEFAULT_SUBSCRIPTION,
+    },
     profile: {
       ...state.profile,
       profilePhoto: null,
@@ -127,6 +130,13 @@ interface CloudSubscriptionRow {
   updated_at: string;
 }
 
+interface AppleBillingVerifyResponse {
+  ok?: boolean;
+  subscription?: SubscriptionState;
+  error?: string;
+  message?: string;
+}
+
 function isLegacyFriendshipUserIdError(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   const message = error.message.toLowerCase();
@@ -146,6 +156,12 @@ function isMissingProfilePhotoColumnError(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   const message = error.message.toLowerCase();
   return message.includes("profile_photo") && (message.includes("column") || message.includes("schema cache"));
+}
+
+function isMissingRpcError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const message = error.message.toLowerCase();
+  return message.includes("function") || message.includes("schema cache") || message.includes("could not find");
 }
 
 function getCapacitor(): CapacitorLike | undefined {
@@ -236,12 +252,31 @@ async function removeSecureCloudSession(): Promise<void> {
   await plugin.remove({ key: VELA_CLOUD_SESSION_KEY });
 }
 
+function normalizeSupabaseUrl(value: string | undefined): string {
+  return (value ?? "")
+    .trim()
+    .replace(/\/+(rest|auth)\/v1\/?$/i, "")
+    .replace(/\/+$/, "");
+}
+
 function getSupabaseConfig(): null | { anonKey: string; url: string } {
-  const url = process.env.NEXT_PUBLIC_VELA_SUPABASE_URL?.trim().replace(/\/+$/, "");
+  const url = normalizeSupabaseUrl(process.env.NEXT_PUBLIC_VELA_SUPABASE_URL);
   const anonKey = process.env.NEXT_PUBLIC_VELA_SUPABASE_ANON_KEY?.trim();
 
   if (!url || !anonKey) return null;
   return { url, anonKey };
+}
+
+function getVelaApiBaseUrl(): string {
+  const configured =
+    process.env.NEXT_PUBLIC_VELA_API_URL?.trim() ||
+    process.env.NEXT_PUBLIC_SITE_URL?.trim() ||
+    "";
+  if (configured) return configured.replace(/\/+$/, "");
+  if (typeof window !== "undefined" && window.location.protocol.startsWith("http")) {
+    return window.location.origin;
+  }
+  return "";
 }
 
 export function getVelaCloudStatus(): VelaCloudStatus {
@@ -756,7 +791,15 @@ export async function upsertVelaCloudProfile(
     await upsertPublicCard(publicCardRow);
   } catch (error) {
     if (!isMissingProfilePhotoColumnError(error)) throw error;
-    const { profile_photo: _profilePhoto, ...legacyPublicCardRow } = publicCardRow;
+    const legacyPublicCardRow: Omit<typeof publicCardRow, "profile_photo"> = {
+      owner_id: publicCardRow.owner_id,
+      player_code: publicCardRow.player_code,
+      display_name: publicCardRow.display_name,
+      level: publicCardRow.level,
+      exp: publicCardRow.exp,
+      mood: publicCardRow.mood,
+      updated_at: publicCardRow.updated_at,
+    };
     await upsertPublicCard(legacyPublicCardRow);
   }
 }
@@ -777,6 +820,32 @@ export async function fetchVelaCloudSubscription(session: VelaCloudSession): Pro
   return rows[0] ? mapSubscriptionRow(rows[0]) : null;
 }
 
+export async function verifyVelaAppleSubscription(
+  session: VelaCloudSession,
+  signedTransactionJws: string,
+): Promise<SubscriptionState> {
+  const transaction = signedTransactionJws.trim();
+  if (!transaction) throw new Error("StoreKit did not return a transaction to verify.");
+
+  const baseUrl = getVelaApiBaseUrl();
+  if (!baseUrl) throw new Error("Vela billing API is not configured for this build.");
+
+  const response = await fetch(`${baseUrl}/api/billing/apple/verify`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${session.accessToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ signedTransactionJws: transaction }),
+  });
+  const payload = (await response.json().catch(() => ({}))) as AppleBillingVerifyResponse;
+  if (!response.ok || !payload.ok || !payload.subscription) {
+    throw new Error(payload.message || payload.error || "Could not verify your App Store subscription.");
+  }
+
+  return payload.subscription;
+}
+
 export async function findVelaCloudFriendByCode(
   session: VelaCloudSession,
   code: string,
@@ -786,10 +855,18 @@ export async function findVelaCloudFriendByCode(
 
   let rows: CloudPublicCardRow[];
   try {
-    rows = await restFetch<CloudPublicCardRow[]>(
-      session,
-      `/vela_public_cards?player_code=eq.${encodeURIComponent(normalizedCode)}&select=owner_id,player_code,display_name,level,exp,mood,profile_photo,updated_at&limit=1`,
-    );
+    try {
+      rows = await restFetch<CloudPublicCardRow[]>(session, "/rpc/vela_find_public_card_by_code", {
+        method: "POST",
+        body: JSON.stringify({ lookup_code: normalizedCode }),
+      });
+    } catch (error) {
+      if (!isMissingRpcError(error)) throw error;
+      rows = await restFetch<CloudPublicCardRow[]>(
+        session,
+        `/vela_public_cards?player_code=eq.${encodeURIComponent(normalizedCode)}&select=owner_id,player_code,display_name,level,exp,mood,profile_photo,updated_at&limit=1`,
+      );
+    }
   } catch (error) {
     if (!isMissingProfilePhotoColumnError(error)) throw error;
     rows = await restFetch<CloudPublicCardRow[]>(
@@ -886,10 +963,18 @@ export async function fetchVelaCloudFriends(session: VelaCloudSession): Promise<
   const encodedIds = friendIds.map((id) => encodeURIComponent(id)).join(",");
   let rows: CloudPublicCardRow[];
   try {
-    rows = await restFetch<CloudPublicCardRow[]>(
-      session,
-      `/vela_public_cards?owner_id=in.(${encodedIds})&select=owner_id,player_code,display_name,level,exp,mood,profile_photo,updated_at`,
-    );
+    try {
+      rows = await restFetch<CloudPublicCardRow[]>(session, "/rpc/vela_public_cards_by_owner_ids", {
+        method: "POST",
+        body: JSON.stringify({ owner_ids: friendIds }),
+      });
+    } catch (error) {
+      if (!isMissingRpcError(error)) throw error;
+      rows = await restFetch<CloudPublicCardRow[]>(
+        session,
+        `/vela_public_cards?owner_id=in.(${encodedIds})&select=owner_id,player_code,display_name,level,exp,mood,profile_photo,updated_at`,
+      );
+    }
   } catch (error) {
     if (!isMissingProfilePhotoColumnError(error)) throw error;
     rows = await restFetch<CloudPublicCardRow[]>(
@@ -908,10 +993,18 @@ export async function fetchVelaGlobalLeaderboard(
   let rows: CloudPublicCardRow[];
 
   try {
-    rows = await restFetch<CloudPublicCardRow[]>(
-      session,
-      `/vela_public_cards?select=owner_id,player_code,display_name,level,exp,mood,profile_photo,updated_at&order=exp.desc,level.desc&limit=${safeLimit}`,
-    );
+    try {
+      rows = await restFetch<CloudPublicCardRow[]>(session, "/rpc/vela_global_leaderboard", {
+        method: "POST",
+        body: JSON.stringify({ row_limit: safeLimit }),
+      });
+    } catch (error) {
+      if (!isMissingRpcError(error)) throw error;
+      rows = await restFetch<CloudPublicCardRow[]>(
+        session,
+        `/vela_public_cards?select=owner_id,player_code,display_name,level,exp,mood,profile_photo,updated_at&order=exp.desc,level.desc&limit=${safeLimit}`,
+      );
+    }
   } catch (error) {
     if (!isMissingProfilePhotoColumnError(error)) throw error;
     rows = await restFetch<CloudPublicCardRow[]>(

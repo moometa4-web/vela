@@ -97,6 +97,10 @@ export function sanitizeHealthSnapshot(value: unknown): HealthSyncSnapshot | nul
     workoutMinutes: Math.max(0, Math.round(Number(record.workoutMinutes) || 0)),
     activeEnergyKcal: Math.max(0, Math.round(Number(record.activeEnergyKcal) || 0)),
     basalEnergyKcal: Math.max(0, Math.round(Number(record.basalEnergyKcal) || 0)),
+    bodyMassKg:
+      record.bodyMassKg === null || record.bodyMassKg === undefined
+        ? null
+        : Number(clampNumber(Number(record.bodyMassKg) || 0, 0, 400).toFixed(1)),
     averageHeartRate:
       record.averageHeartRate === null || record.averageHeartRate === undefined
         ? null
@@ -140,6 +144,10 @@ export function normalizeEntry(value?: Partial<HealthEntry>): HealthEntry {
     water: clampNumber(Number(value?.water) || 0),
     sleep: clampNumber(Number(value?.sleep) || 0),
     workout: clampNumber(Number(value?.workout) || 0),
+    weightKg:
+      value?.weightKg === null || value?.weightKg === undefined
+        ? null
+        : Number(clampNumber(Number(value.weightKg) || 0, 0, 400).toFixed(1)),
     meals: Array.isArray(value?.meals)
       ? value.meals
           .map((item) => sanitizeFoodItem(item))
@@ -231,6 +239,12 @@ export function getFoodTotals(entry: HealthEntry) {
   );
 }
 
+export function getEstimatedDailyFoodCalories(profile: Pick<EnergyProfile, "sex">): number {
+  if (profile.sex === "male") return 2000;
+  if (profile.sex === "female") return 1600;
+  return 1800;
+}
+
 export function getBmr(profile: EnergyProfile): number {
   if (profile.bodyFatPercent !== null) {
     const leanMassKg = profile.weightKg * (1 - profile.bodyFatPercent / 100);
@@ -266,7 +280,15 @@ export function getTargetCalories(tdee: number, goalMode: EnergyProfile["goalMod
 }
 
 export function getEnergySummary(entry: HealthEntry, profile: EnergyProfile, goals: Goals) {
-  const food = getFoodTotals(entry);
+  const loggedFood = getFoodTotals(entry);
+  const hasLoggedFood = entry.meals.length > 0;
+  const estimatedFoodCalories = hasLoggedFood ? 0 : getEstimatedDailyFoodCalories(profile);
+  const food = hasLoggedFood
+    ? loggedFood
+    : {
+        ...loggedFood,
+        calories: estimatedFoodCalories,
+      };
   const bmr = getBmr(profile);
   const bmrFormula = getBmrFormula(profile);
   const activityFactor = getActivityFactor(profile.activityLevel);
@@ -290,9 +312,12 @@ export function getEnergySummary(entry: HealthEntry, profile: EnergyProfile, goa
 
   return {
     caloriesIn: food.calories,
-    protein: food.protein,
-    carbs: food.carbs,
-    fat: food.fat,
+    loggedCaloriesIn: loggedFood.calories,
+    caloriesInEstimated: !hasLoggedFood,
+    estimatedFoodCalories,
+    protein: loggedFood.protein,
+    carbs: loggedFood.carbs,
+    fat: loggedFood.fat,
     bmr,
     bmrFormula,
     activityFactor,
